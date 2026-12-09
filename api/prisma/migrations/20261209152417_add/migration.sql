@@ -5,6 +5,8 @@
   - You are about to drop the column `license` on the `repositories` table. All the data in the column will be lost.
 
 */
+CREATE EXTENSION IF NOT EXISTS vector;
+
 -- CreateEnum
 CREATE TYPE "ExplanationLevel" AS ENUM ('BEGINNER', 'INTERMEDIATE', 'ADVANCED');
 
