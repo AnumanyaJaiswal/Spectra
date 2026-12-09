@@ -166,7 +166,10 @@ export class RepositoriesService {
     }
 
     return {
-      repository,
+      repository: {
+        ...repository,
+        githubId: repository.githubId?.toString() ?? null,
+      },
       analysis: snapshot,
       readme: readme ?? null,
       license: license ?? null,
