@@ -30,12 +30,10 @@ export class RepositoriesService {
       githubId: BigInt(remote.id),
       owner,
       name: repo,
-      fullName: `${owner}/${repo}`,
       url: remote.html_url,
       description: remote.description,
       defaultBranch: remote.default_branch,
       stars: remote.stargazers_count,
-      license: remote.license?.spdx_id ?? null,
       licenseSpdx: remote.license?.spdx_id ?? null,
     };
 

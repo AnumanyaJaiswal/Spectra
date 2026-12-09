@@ -21,14 +21,13 @@ model Repository {
   githubId        BigInt?              @unique @map("github_id")
   owner           String
   name            String
-  fullName        String               @unique @map("full_name")
   url             String               @unique
   description     String?              @db.Text
   defaultBranch   String?              @map("default_branch")
   primaryLanguage String?              @map("primary_language")
   stars           Int                  @default(0)
   forks           Int                  @default(0)
-  license         String?
+
   licenseSpdx     String?              @map("license_spdx")
   analyses        RepositoryAnalysis[]
   createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -47,6 +46,10 @@ model RepositoryAnalysis {
   languages    Json             @default("{}")
   status       AnalysisStatus   @default(PENDING)
   completedAt  DateTime?        @map("completed_at") @db.Timestamptz(6)
+  scanReport   Json? @map("scan_report")
+  pipelineKey  String? @map("pipeline_key")
+  explanations Explanation[]
+  conversations Conversation[]
   repository   Repository       @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
   files        RepositoryFile[]
   createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -68,6 +71,8 @@ model RepositoryFile {
   language   String?
   skipReason String?            @map("skip_reason")
   content    String?            @db.Text
+  astFacts Json? @map("ast_facts")
+  chunks CodeChunk[]
   analysis   RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
   createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -75,3 +80,77 @@ model RepositoryFile {
   @@index([analysisId])
   @@map("repository_files")
 }
+
+enum ExplanationLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+model Explanation {
+  id String @id @default(uuid()) @db.Uuid
+  analysisId String @map("analysis_id") @db.Uuid
+  targetKey String @map("target_key")
+  level ExplanationLevel
+  generatorKey String @map("generator_key")
+  result Json
+  analysis RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+
+  @@unique([analysisId, targetKey, level, generatorKey])
+  @@map("explanations")
+}
+
+model CodeChunk {
+  id String @id @default(uuid()) @db.Uuid
+  fileId String @map("file_id") @db.Uuid
+  ordinal Int
+  startLine Int @map("start_line")
+  endLine Int @map("end_line")
+  text String @db.Text
+  indexKey String @map("index_key")
+  embedding Unsupported("vector")
+  file RepositoryFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([fileId, indexKey, ordinal])
+  @@map("code_chunks")
+}
+
+model AppUser {
+  id String @id @default(uuid()) @db.Uuid
+  githubId BigInt? @unique @map("github_id")
+  conversations Conversation[]
+
+  @@map("app_users")
+}
+
+model Conversation {
+  id String @id @default(uuid()) @db.Uuid
+  analysisId String @map("analysis_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  analysis RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages ChatMessage[]
+
+  @@index([userId, createdAt])
+  @@index([analysisId])
+  @@map("conversations")
+}
+
+model ChatMessage {
+  id String @id @default(uuid()) @db.Uuid
+  conversationId String @map("conversation_id") @db.Uuid
+  position Int
+  role MessageRole
+  body String @db.Text
+  citations Json @default("[]")
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, position])
+  @@map("chat_messages")
+} 
