@@ -3,7 +3,7 @@
 import { BadRequestException } from '@nestjs/common';
 
 export function parseRepositoryUrl(input: string) {
-  const pattern = /^https:\/\/github\.com\/([a-z\d-]+)\/([a-z\d._-]+)\/?$/i;
+  const pattern = /^https?:\/\/github\.com\/([a-z\d-]+)\/([a-z\d._-]+)\/?$/i;
   const match = pattern.exec(input.trim());
 
   if (!match) {

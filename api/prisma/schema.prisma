@@ -29,6 +29,7 @@ model Repository {
   stars           Int                  @default(0)
   forks           Int                  @default(0)
   license         String?
+  licenseSpdx     String?              @map("license_spdx")
   analyses        RepositoryAnalysis[]
   createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -42,6 +43,8 @@ model RepositoryAnalysis {
   repositoryId String           @map("repository_id") @db.Uuid
   commitSha    String           @map("commit_sha")
   treeSha      String?          @map("tree_sha")
+  branch       String?
+  languages    Json             @default("{}")
   status       AnalysisStatus   @default(PENDING)
   completedAt  DateTime?        @map("completed_at") @db.Timestamptz(6)
   repository   Repository       @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
@@ -58,9 +61,12 @@ model RepositoryFile {
   id         String             @id @default(uuid()) @db.Uuid
   analysisId String             @map("analysis_id") @db.Uuid
   path       String
+  type       String             @default("blob")
+  mode       String?
   sha        String
   size       Int?
   language   String?
+  skipReason String?            @map("skip_reason")
   content    String?            @db.Text
   analysis   RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
   createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)

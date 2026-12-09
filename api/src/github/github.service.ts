@@ -80,6 +80,7 @@ export class GitHubService {
     }
   }
 
+  //	Repo ka naam, description, stars aur actual default branch laata hai
   async getRepository(owner: string, repo: string) {
     const client = await this.getClient();
     const { data } = await this.request(() =>
@@ -93,6 +94,7 @@ export class GitHubService {
     return data;
   }
 
+  // Default branch abhi kis commit par hai aur us commit ka root tree kya hai
   async getHead(owner: string, repo: string, branch: string) {
     const client = await this.getClient();
     const { data } = await this.request(() =>
@@ -102,6 +104,7 @@ export class GitHubService {
     return { commitSha: data.sha, treeSha: data.commit.tree.sha };
   }
 
+  //	GitHub ke repository-level language byte counts laata hai
   async getLanguages(owner: string, repo: string) {
     const client = await this.getClient();
     const { data } = await this.request(() =>
@@ -111,6 +114,7 @@ export class GitHubService {
     return data;
   }
 
+  // lib, lib/application.js, package.json jaise paths laata hai
   async getTree(owner: string, repo: string, treeSha: string) {
     const client = await this.getClient();
     const { data } = await this.request(() =>
@@ -143,6 +147,7 @@ export class GitHubService {
     });
   }
 
+  //	Ek file ke blob SHA se Base64 content laata hai aur readable text banata hai
   async getText(owner: string, repo: string, sha: string) {
     const client = await this.getClient();
     const { data } = await this.request(() =>
