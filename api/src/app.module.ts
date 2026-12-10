@@ -6,6 +6,7 @@ import { AppService } from './app.service.js';
 import { GitHubModule } from './github/github.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { RepositoriesModule } from './repositories/repositories.module.js';
+import { ScannerService } from './scanner/scanner.service.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -25,6 +26,6 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     RepositoriesModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [AppService, ScannerService],
 })
 export class AppModule {}
