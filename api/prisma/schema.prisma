@@ -55,6 +55,9 @@ model RepositoryAnalysis {
   createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  lastAccessedAt DateTime @default(now()) @map("last_accessed_at") @db.Timestamptz(6)
+  pinned Boolean @default(false)
+  @@index([lastAccessedAt])
   @@unique([repositoryId, commitSha])
   @@index([repositoryId, createdAt])
   @@map("repository_analyses")
@@ -70,7 +73,7 @@ model RepositoryFile {
   size       Int?
   language   String?
   skipReason String?            @map("skip_reason")
-  content    String?            @db.Text
+
   astFacts Json? @map("ast_facts")
   chunks CodeChunk[]
   analysis   RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
@@ -99,7 +102,7 @@ model Explanation {
   level ExplanationLevel
   generatorKey String @map("generator_key")
   result Json
-  analysis RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  analysis RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Restrict)
 
   @@unique([analysisId, targetKey, level, generatorKey])
   @@map("explanations")
@@ -133,7 +136,7 @@ model Conversation {
   analysisId String @map("analysis_id") @db.Uuid
   userId String @map("user_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  analysis RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  analysis RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Restrict)
   user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
   messages ChatMessage[]
 
@@ -153,4 +156,11 @@ model ChatMessage {
 
   @@unique([conversationId, position])
   @@map("chat_messages")
-} 
+}
+model BlobCache {
+  sha String @id
+  content String @db.Text
+  lastAccessedAt DateTime @default(now()) @map("last_accessed_at") @db.Timestamptz(6)
+  @@index([lastAccessedAt])
+  @@map("blob_cache")
+}

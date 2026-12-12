@@ -7,11 +7,12 @@ import { Prisma } from '../generated/prisma/client.js';
 import { GitHubService } from '../github/github.service.js';
 import { parseRepositoryUrl } from '../github/repository-url.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { getSkipReason, overviewRole } from './file-policy.js';
+import { blobCutoff, touchSnapshot } from './storage.js';
+import { compactTree, getSkipReason, overviewRole } from './file-policy.js';
 
 @Injectable()
 export class RepositoriesService {
-  constructor(  
+  constructor(
     private readonly prisma: PrismaService,
     private readonly github: GitHubService,
   ) {}
@@ -23,7 +24,9 @@ export class RepositoriesService {
     const owner = remote.owner.login;
     const repo = remote.name;
     const { commitSha, treeSha } = await this.github.getHead(
-      owner, repo, remote.default_branch,
+      owner,
+      repo,
+      remote.default_branch,
     );
 
     const metadata = {
@@ -48,50 +51,63 @@ export class RepositoriesService {
 
     const existing = await this.prisma.repositoryAnalysis.findUnique({
       where: key,
-      select: { id: true },
+      select: { id: true, lastAccessedAt: true },
     });
 
     if (existing) {
+      await touchSnapshot(this.prisma, existing.id, existing.lastAccessedAt);
       return { repositoryId, analysisId: existing.id, commitSha, reused: true };
     }
 
     const tree = await this.github.getTree(owner, repo, treeSha);
     const languages = await this.github.getLanguages(owner, repo);
 
-    const files = tree.map((entry) => ({
+    const retained = compactTree(tree);
+    if (retained.length > 10000) {
+      throw new UnprocessableEntityException(
+        `Repository contains ${retained.length} entries after filtering. Maximum is 10000.`,
+      );
+    }
+    const files = retained.map((entry) => ({
       path: entry.path,
       type: entry.type,
       mode: entry.mode,
       sha: entry.sha,
       size: entry.size ?? null,
       skipReason: getSkipReason(entry),
-      content: null as string | null,
     }));
 
-    for (const file of files) {
-      if (file.skipReason || !overviewRole(file.path)) continue;
-
-      file.content = await this.github.getText(owner, repo, file.sha);
-
-      if (file.content === null) {
-        file.skipReason = 'binary-or-invalid-utf8';
-      }
-    }
-
     try {
-      const analysis = await this.prisma.repositoryAnalysis.create({
-        data: {
-          repositoryId,
-          commitSha,
-          treeSha,
-          branch: remote.default_branch,
-          languages,
-          files: { createMany: { data: files } },
+      const analysis = await this.prisma.$transaction(
+        async (tx) => {
+          const row = await tx.repositoryAnalysis.create({
+            data: {
+              repositoryId,
+              commitSha,
+              treeSha,
+              branch: remote.default_branch,
+              languages,
+            },
+            select: { id: true, lastAccessedAt: true },
+          });
+          for (let start = 0; start < files.length; start += 1000) {
+            await tx.repositoryFile.createMany({
+              data: files
+                .slice(start, start + 1000)
+                .map((file) => ({ ...file, analysisId: row.id })),
+            });
+          }
+          return row;
         },
-        select: { id: true },
-      });
+        { timeout: 60000 },
+      );
 
-      return { repositoryId, analysisId: analysis.id, commitSha, reused: false };
+      return {
+        repositoryId,
+        analysisId: analysis.id,
+        commitSha,
+        reused: false,
+      };
     } catch (error) {
       // A second request may have imported this commit at the same time.
       if (
@@ -100,11 +116,17 @@ export class RepositoriesService {
       ) {
         const saved = await this.prisma.repositoryAnalysis.findUnique({
           where: key,
-          select: { id: true },
+          select: { id: true, lastAccessedAt: true },
         });
 
         if (saved) {
-          return { repositoryId, analysisId: saved.id, commitSha, reused: true };
+          await touchSnapshot(this.prisma, saved.id, saved.lastAccessedAt);
+          return {
+            repositoryId,
+            analysisId: saved.id,
+            commitSha,
+            reused: true,
+          };
         }
       }
 
@@ -122,6 +144,7 @@ export class RepositoriesService {
       throw new NotFoundException('Repository snapshot not found.');
     }
 
+    await touchSnapshot(this.prisma, snapshot.id, snapshot.lastAccessedAt);
     return snapshot;
   }
 
@@ -134,23 +157,35 @@ export class RepositoriesService {
     // Only overview files are fetched here. Source files can stay cached in DB.
     const paths = await this.prisma.repositoryFile.findMany({
       where: { analysisId: snapshot.id, type: 'blob', skipReason: null },
-      select: { path: true },
+      select: { id: true, path: true, sha: true },
       orderBy: { path: 'asc' },
     });
 
-    const overviewPaths = paths.map((f) => f.path).filter((p) => overviewRole(p));
-    const docs = await this.prisma.repositoryFile.findMany({
-      where: { analysisId: snapshot.id, path: { in: overviewPaths } },
-      select: { path: true, content: true },
-      orderBy: { path: 'asc' },
-    });
-
-    const readme =
-      docs.find((f) => overviewRole(f.path) === 'readme' && !f.path.includes('/')) ??
-      docs.find((f) => overviewRole(f.path) === 'readme');
-
-    const license = docs.find((f) => overviewRole(f.path) === 'license');
-    const manifest = docs.find((f) => f.path === 'package.json');
+    const candidates = paths.filter((f) => overviewRole(f.path));
+    const chosen = [
+      candidates.find(
+        (f) => overviewRole(f.path) === 'readme' && !f.path.includes('/'),
+      ) ?? candidates.find((f) => overviewRole(f.path) === 'readme'),
+      candidates.find((f) => overviewRole(f.path) === 'license'),
+      candidates.find((f) => f.path === 'package.json'),
+    ];
+    const docs = [];
+    for (const item of chosen) {
+      if (!item) {
+        docs.push(null);
+        continue;
+      }
+      const content = await this.readBlob(
+        repository.owner,
+        repository.name,
+        item.sha,
+      );
+      if (content === null) {
+        await this.markBinary(item.id);
+        docs.push(null);
+      } else docs.push({ path: item.path, content });
+    }
+    const [readme, license, manifest] = docs;
 
     let packageJson: unknown = null;
     let packageJsonError: string | null = null;
@@ -215,30 +250,20 @@ export class RepositoriesService {
       },
     });
 
-    if (!file) throw new NotFoundException('File not found in this repository.');
+    if (!file)
+      throw new NotFoundException('File not found in this repository.');
 
     if (file.skipReason) {
-      throw new UnprocessableEntityException(`Cannot open file: ${file.skipReason}`);
+      throw new UnprocessableEntityException(
+        `Cannot open file: ${file.skipReason}`,
+      );
     }
 
-    let content = file.content;
-
+    const { owner, name } = file.analysis.repository;
+    const content = await this.readBlob(owner, name, file.sha);
     if (content === null) {
-      const { owner, name } = file.analysis.repository;
-      content = await this.github.getText(owner, name, file.sha);
-
-      if (content === null) {
-        await this.prisma.repositoryFile.update({
-          where: { id: file.id },
-          data: { skipReason: 'binary-or-invalid-utf8' },
-        });
-        throw new UnprocessableEntityException('File is not UTF-8 text.');
-      }
-
-      await this.prisma.repositoryFile.update({
-        where: { id: file.id },
-        data: { content },
-      });
+      await this.markBinary(file.id);
+      throw new UnprocessableEntityException('File is not UTF-8 text.');
     }
 
     return {
@@ -249,5 +274,27 @@ export class RepositoriesService {
       commitSha: file.analysis.commitSha,
       content,
     };
+  }
+
+  private markBinary(id: string) {
+    return this.prisma.repositoryFile.update({
+      where: { id },
+      data: { skipReason: 'binary-or-invalid-utf8' },
+    });
+  }
+
+  private async readBlob(owner: string, repo: string, sha: string) {
+    // Only public repositories enter this service. Verify the file's snapshot first.
+    const [hit] = await this.prisma.$queryRaw<{ content: string }[]>`
+      UPDATE blob_cache SET last_accessed_at = CURRENT_TIMESTAMP
+      WHERE sha = ${sha} AND last_accessed_at >= ${blobCutoff()}
+      RETURNING content`;
+    if (hit) return hit.content;
+    const content = await this.github.getText(owner, repo, sha);
+    if (content === null) return null;
+    await this.prisma.$executeRaw`
+      INSERT INTO blob_cache (sha,content) VALUES (${sha},${content})
+      ON CONFLICT (sha) DO UPDATE SET last_accessed_at = CURRENT_TIMESTAMP`;
+    return content;
   }
 }

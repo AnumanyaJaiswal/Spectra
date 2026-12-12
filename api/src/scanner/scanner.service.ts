@@ -1,3 +1,4 @@
+import { touchSnapshot } from '../repositories/storage.js';
 import {
   Injectable,
   NotFoundException,
@@ -22,10 +23,11 @@ export class ScannerService {
   private async snapshot(repositoryId: string, analysisId: string) {
     const row = await this.prisma.repositoryAnalysis.findFirst({
       where: { id: analysisId, repositoryId },
-      select: { id: true, commitSha: true, scanReport: true },
+      select: { id: true, commitSha: true, scanReport: true, lastAccessedAt: true },
     });
     if (!row)
       throw new NotFoundException('Snapshot not found in this repository.');
+    await touchSnapshot(this.prisma, row.id, row.lastAccessedAt);
     return row;
   }
 

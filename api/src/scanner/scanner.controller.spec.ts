@@ -1,3 +1,4 @@
+import { ScannerService } from './scanner.service.js';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ScannerController } from './scanner.controller.js';
 
@@ -7,6 +8,7 @@ describe('ScannerController', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ScannerController],
+      providers: [{ provide: ScannerService, useValue: {} }],
     }).compile();
 
     controller = module.get<ScannerController>(ScannerController);

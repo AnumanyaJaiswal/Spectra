@@ -6,7 +6,7 @@ import { GitHubService } from '../github/github.service.js';
 
 describe('RepositoriesService', () => {
   let service: RepositoriesService;
-  const snapshot = { id: 'analysis-id', commitSha: 'commit-sha' };
+  const snapshot = { lastAccessedAt: new Date(), id: 'analysis-id', commitSha: 'commit-sha' };
   const repository = { id: 'repository-id', githubId: 123456789012345678n };
   const prisma = {
     repositoryAnalysis: { findFirst: vi.fn(), findUnique: vi.fn() },
@@ -21,7 +21,7 @@ describe('RepositoriesService', () => {
   beforeEach(async () => {
     prisma.repositoryAnalysis.findFirst.mockResolvedValue(snapshot);
     prisma.repositoryAnalysis.findUnique.mockResolvedValue({
-      id: 'analysis-id',
+      ...snapshot,
     });
     prisma.repository.findUniqueOrThrow.mockResolvedValue(repository);
     prisma.repository.upsert.mockResolvedValue({ id: 'repository-id' });

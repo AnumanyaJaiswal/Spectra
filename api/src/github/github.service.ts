@@ -132,9 +132,9 @@ export class GitHubService {
       );
     }
 
-    if (data.tree.length > 10_000) {
+    if (data.tree.length > 50_000) {
       throw new UnprocessableEntityException(
-        `Repository contains ${data.tree.length} entries. Maximum supported is 10000.`,
+        `Repository contains ${data.tree.length} entries. Maximum supported is 50000.`,
       );
     }
 
