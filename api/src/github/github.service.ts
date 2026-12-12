@@ -17,7 +17,7 @@ export interface TreeEntry {
 
 @Injectable()
 export class GitHubService {
-  constructor(private readonly config: ConfigService) {}
+  constructor(private readonly config: ConfigService) { }
 
   private async createClient() {
     const { Octokit } = await import('@octokit/rest');
@@ -126,9 +126,15 @@ export class GitHubService {
       }),
     );
 
-    if (data.truncated || data.tree.length > 10_000) {
+    if (data.truncated) {
       throw new UnprocessableEntityException(
-        'Repository exceeds the tree size supported by this version.',
+        'GitHub returned an incomplete repository tree.',
+      );
+    }
+
+    if (data.tree.length > 10_000) {
+      throw new UnprocessableEntityException(
+        `Repository contains ${data.tree.length} entries. Maximum supported is 10000.`,
       );
     }
 
