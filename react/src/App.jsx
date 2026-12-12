@@ -1,19 +1,27 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { Link, Route, Routes, useParams } from 'react-router-dom'
+import HomePage from './pages/HomePage'
+import ExplorerPage from './pages/ExplorerPage'
 
-function App() {
-  const [count, setCount] = useState(0)
-
+function ExplorerRoute() {
+  const { repoId, analysisId } = useParams()
   return (
-    <>
-      <h1 className="text-3xl font-bold underline text-blue-600">
-        Hello Tailwind!
-      </h1>
-    </>
+    <ExplorerPage
+      key={`${repoId}/${analysisId}`}
+      repoId={repoId}
+      analysisId={analysisId}
+    />
   )
 }
 
-export default App
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<HomePage />} />
+      <Route
+        path="/repositories/:repoId/analyses/:analysisId"
+        element={<ExplorerRoute />}
+      />
+      <Route path="*" element={<Link to="/">Open repository explorer</Link>} />
+    </Routes>
+  )
+}
