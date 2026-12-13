@@ -16,72 +16,228 @@ enum AnalysisStatus {
   @@map("analysis_status")
 }
 
+enum SymbolKind {
+  FILE
+  CLASS
+  FUNCTION
+  METHOD
+  CONSTRUCTOR
+  INTERFACE
+  TYPE_ALIAS
+  ENUM
+  VARIABLE
+  CONSTANT
+  PROPERTY
+  NAMESPACE
+
+  @@map("symbol_kind")
+}
+
+enum RelationshipKind {
+  IMPORTS
+  EXPORTS
+  CALLS
+  EXTENDS
+  IMPLEMENTS
+  CONTAINS
+  INSTANTIATES
+  DEPENDS_ON
+  REFERENCES
+
+  @@map("relationship_kind")
+}
+
+enum ResolutionStatus {
+  RESOLVED
+  INFERRED
+  EXTERNAL
+  UNRESOLVED
+
+  @@map("resolution_status")
+}
+
+enum StaticAnalysisStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  PARTIAL
+  FAILED
+
+  @@map("static_analysis_status")
+}
+
 model Repository {
-  id              String               @id @default(uuid()) @db.Uuid
-  githubId        BigInt?              @unique @map("github_id")
+  id              String  @id @default(uuid()) @db.Uuid
+  githubId        BigInt? @unique @map("github_id")
   owner           String
   name            String
-  url             String               @unique
-  description     String?              @db.Text
-  defaultBranch   String?              @map("default_branch")
-  primaryLanguage String?              @map("primary_language")
-  stars           Int                  @default(0)
-  forks           Int                  @default(0)
+  url             String  @unique
+  description     String? @db.Text
+  defaultBranch   String? @map("default_branch")
+  primaryLanguage String? @map("primary_language")
+  stars           Int     @default(0)
+  forks           Int     @default(0)
 
-  licenseSpdx     String?              @map("license_spdx")
-  analyses        RepositoryAnalysis[]
-  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  licenseSpdx String?              @map("license_spdx")
+  analyses    RepositoryAnalysis[]
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@unique([owner, name])
   @@map("repositories")
 }
 
 model RepositoryAnalysis {
-  id           String           @id @default(uuid()) @db.Uuid
-  repositoryId String           @map("repository_id") @db.Uuid
-  commitSha    String           @map("commit_sha")
-  treeSha      String?          @map("tree_sha")
+  id           String         @id @default(uuid()) @db.Uuid
+  repositoryId String         @map("repository_id") @db.Uuid
+  commitSha    String         @map("commit_sha")
+  treeSha      String?        @map("tree_sha")
   branch       String?
-  languages    Json             @default("{}")
-  status       AnalysisStatus   @default(PENDING)
-  completedAt  DateTime?        @map("completed_at") @db.Timestamptz(6)
-  scanReport   Json? @map("scan_report")
-  pipelineKey  String? @map("pipeline_key")
-  explanations Explanation[]
-  conversations Conversation[]
-  repository   Repository       @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
-  files        RepositoryFile[]
-  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  languages    Json           @default("{}")
+  status       AnalysisStatus @default(PENDING)
+
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+
+  scanReport  Json?   @map("scan_report")
+  pipelineKey String? @map("pipeline_key")
+
+  staticAnalysisStatus StaticAnalysisStatus @default(PENDING) @map("static_analysis_status")
+
+  staticAnalysisVersion String? @map("static_analysis_version")
+
+  staticAnalysisStartedAt DateTime? @map("static_analysis_started_at") @db.Timestamptz(6)
+
+  staticAnalysisCompletedAt DateTime? @map("static_analysis_completed_at") @db.Timestamptz(6)
+
+  staticAnalysisSummary Json? @map("static_analysis_summary")
+
+  staticAnalysisError String? @map("static_analysis_error") @db.Text
+
+  explanations      Explanation[]
+  conversations     Conversation[]
+  files             RepositoryFile[]
+  codeSymbols       CodeSymbol[]
+  codeRelationships CodeRelationship[]
+
+  repository Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   lastAccessedAt DateTime @default(now()) @map("last_accessed_at") @db.Timestamptz(6)
-  pinned Boolean @default(false)
-  @@index([lastAccessedAt])
+  pinned         Boolean  @default(false)
+
   @@unique([repositoryId, commitSha])
+  @@index([lastAccessedAt])
   @@index([repositoryId, createdAt])
   @@map("repository_analyses")
 }
 
 model RepositoryFile {
-  id         String             @id @default(uuid()) @db.Uuid
-  analysisId String             @map("analysis_id") @db.Uuid
+  id         String  @id @default(uuid()) @db.Uuid
+  analysisId String  @map("analysis_id") @db.Uuid
   path       String
-  type       String             @default("blob")
+  type       String  @default("blob")
   mode       String?
   sha        String
   size       Int?
   language   String?
-  skipReason String?            @map("skip_reason")
+  skipReason String? @map("skip_reason")
 
   astFacts Json? @map("ast_facts")
+
   chunks CodeChunk[]
-  analysis   RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
-  createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  codeSymbols CodeSymbol[]
+
+  analysis RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@unique([analysisId, path])
+  @@unique([analysisId, id])
   @@index([analysisId])
   @@map("repository_files")
+}
+
+model CodeSymbol {
+  id         String  @id @default(uuid()) @db.Uuid
+  analysisId String  @map("analysis_id") @db.Uuid
+  fileId     String  @map("file_id") @db.Uuid
+  parentId   String? @map("parent_id") @db.Uuid
+
+  name          String
+  qualifiedName String     @map("qualified_name")
+  kind          SymbolKind
+
+  startLine   Int @map("start_line")
+  endLine     Int @map("end_line")
+  startColumn Int @map("start_column")
+  endColumn   Int @map("end_column")
+
+  parameters Json?
+  returnType String? @map("return_type") @db.Text
+
+  isExported Boolean @default(false) @map("is_exported")
+  isAsync    Boolean @default(false) @map("is_async")
+  isStatic   Boolean @default(false) @map("is_static")
+
+  decorators Json?
+  metadata   Json?
+
+  analysis RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+
+  file RepositoryFile @relation(fields: [analysisId, fileId], references: [analysisId, id], onDelete: Cascade)
+
+  parent CodeSymbol? @relation("SymbolHierarchy", fields: [analysisId, parentId], references: [analysisId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  children CodeSymbol[] @relation("SymbolHierarchy")
+
+  outgoingRelationships CodeRelationship[] @relation("SourceSymbol")
+
+  incomingRelationships CodeRelationship[] @relation("TargetSymbol")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([analysisId, id])
+  @@index([analysisId, fileId])
+  @@index([analysisId, kind])
+  @@index([analysisId, name])
+  @@index([analysisId, parentId])
+  @@map("code_symbols")
+}
+
+model CodeRelationship {
+  id         String @id @default(uuid()) @db.Uuid
+  analysisId String @map("analysis_id") @db.Uuid
+
+  sourceId String  @map("source_id") @db.Uuid
+  targetId String? @map("target_id") @db.Uuid
+
+  kind RelationshipKind
+
+  resolution ResolutionStatus @default(UNRESOLVED)
+
+  targetName String @map("target_name") @db.Text
+
+  line   Int?
+  column Int?
+
+  metadata Json?
+
+  analysis RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+
+  source CodeSymbol @relation("SourceSymbol", fields: [analysisId, sourceId], references: [analysisId, id], onDelete: Cascade)
+
+  target CodeSymbol? @relation("TargetSymbol", fields: [analysisId, targetId], references: [analysisId, id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([analysisId, sourceId, kind])
+  @@index([analysisId, targetId, kind])
+  @@index([analysisId, kind])
+  @@index([analysisId, resolution])
+  @@map("code_relationships")
 }
 
 enum ExplanationLevel {
@@ -96,49 +252,49 @@ enum MessageRole {
 }
 
 model Explanation {
-  id String @id @default(uuid()) @db.Uuid
-  analysisId String @map("analysis_id") @db.Uuid
-  targetKey String @map("target_key")
-  level ExplanationLevel
-  generatorKey String @map("generator_key")
-  result Json
-  analysis RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Restrict)
+  id           String             @id @default(uuid()) @db.Uuid
+  analysisId   String             @map("analysis_id") @db.Uuid
+  targetKey    String             @map("target_key")
+  level        ExplanationLevel
+  generatorKey String             @map("generator_key")
+  result       Json
+  analysis     RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Restrict)
 
   @@unique([analysisId, targetKey, level, generatorKey])
   @@map("explanations")
 }
 
 model CodeChunk {
-  id String @id @default(uuid()) @db.Uuid
-  fileId String @map("file_id") @db.Uuid
-  ordinal Int
-  startLine Int @map("start_line")
-  endLine Int @map("end_line")
-  text String @db.Text
-  indexKey String @map("index_key")
+  id        String                @id @default(uuid()) @db.Uuid
+  fileId    String                @map("file_id") @db.Uuid
+  ordinal   Int
+  startLine Int                   @map("start_line")
+  endLine   Int                   @map("end_line")
+  text      String                @db.Text
+  indexKey  String                @map("index_key")
   embedding Unsupported("vector")
-  file RepositoryFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  file      RepositoryFile        @relation(fields: [fileId], references: [id], onDelete: Cascade)
 
   @@unique([fileId, indexKey, ordinal])
   @@map("code_chunks")
 }
 
 model AppUser {
-  id String @id @default(uuid()) @db.Uuid
-  githubId BigInt? @unique @map("github_id")
+  id            String         @id @default(uuid()) @db.Uuid
+  githubId      BigInt?        @unique @map("github_id")
   conversations Conversation[]
 
   @@map("app_users")
 }
 
 model Conversation {
-  id String @id @default(uuid()) @db.Uuid
-  analysisId String @map("analysis_id") @db.Uuid
-  userId String @map("user_id") @db.Uuid
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  analysis RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Restrict)
-  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages ChatMessage[]
+  id         String             @id @default(uuid()) @db.Uuid
+  analysisId String             @map("analysis_id") @db.Uuid
+  userId     String             @map("user_id") @db.Uuid
+  createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  analysis   RepositoryAnalysis @relation(fields: [analysisId], references: [id], onDelete: Restrict)
+  user       AppUser            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages   ChatMessage[]
 
   @@index([userId, createdAt])
   @@index([analysisId])
@@ -146,21 +302,23 @@ model Conversation {
 }
 
 model ChatMessage {
-  id String @id @default(uuid()) @db.Uuid
-  conversationId String @map("conversation_id") @db.Uuid
-  position Int
-  role MessageRole
-  body String @db.Text
-  citations Json @default("[]")
-  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  id             String       @id @default(uuid()) @db.Uuid
+  conversationId String       @map("conversation_id") @db.Uuid
+  position       Int
+  role           MessageRole
+  body           String       @db.Text
+  citations      Json         @default("[]")
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@unique([conversationId, position])
   @@map("chat_messages")
 }
+
 model BlobCache {
-  sha String @id
-  content String @db.Text
+  sha            String   @id
+  content        String   @db.Text
   lastAccessedAt DateTime @default(now()) @map("last_accessed_at") @db.Timestamptz(6)
+
   @@index([lastAccessedAt])
   @@map("blob_cache")
 }
