@@ -7,6 +7,7 @@ import { GitHubModule } from './github/github.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { RepositoriesModule } from './repositories/repositories.module.js';
 import { ScannerModule } from './scanner/scanner.module.js';
+import { AnalysisModule } from './analysis/analysis.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -25,6 +26,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     PrismaModule,
     RepositoriesModule,
     ScannerModule,
+    AnalysisModule,
   ],
   controllers: [AppController],
   providers: [AppService],
