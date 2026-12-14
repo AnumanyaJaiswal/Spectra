@@ -1,3 +1,8 @@
+import {
+  repositoryPath,
+  type ResolutionOptions,
+} from './resolution/repository-program.js';
+import { resolveRepository } from './resolution/resolve.js';
 // AnalysisService ka kaam hai:
 // 1. getCapabilities() — Kaun-kaun se parsers aur extensions supported hain, batana.
 // 2. supportsFile() — Check karna ki given file ke liye parser available hai ya nahi.
@@ -7,6 +12,11 @@
 //    - File size limit check karna.
 //    - Actual parser ko call karna.
 //    - Analysis ka result return karna.
+// 4. analyzeRepository() —
+//    - File list ko validate karna (duplicate paths, IDs, total size).
+//    - Har file ke liye analyzeFile() call karna.
+//    - Parsed results aur original source strings ko resolveRepository() ko dena.
+//    - Final parsed aur skipped results return karna.
 
 import { Injectable } from '@nestjs/common';
 
@@ -36,9 +46,7 @@ export type AnalyzeFileResult =
 
 @Injectable()
 export class AnalysisService {
-  constructor(
-    private readonly parserRegistry: ParserRegistryService,
-  ) {}
+  constructor(private readonly parserRegistry: ParserRegistryService) {}
 
   getCapabilities() {
     return {
@@ -46,8 +54,7 @@ export class AnalysisService {
 
       parsers: this.parserRegistry.getRegisteredParsers(),
 
-      extensions:
-        this.parserRegistry.getSupportedExtensions(),
+      extensions: this.parserRegistry.getSupportedExtensions(),
     };
   }
 
@@ -80,5 +87,45 @@ export class AnalysisService {
       status: 'PARSED',
       result,
     };
+  }
+
+  async analyzeRepository(
+    files: readonly SourceFileInput[],
+    options: ResolutionOptions = {},
+  ) {
+    if (files.length > ANALYSIS_LIMITS.MAX_FILES_PER_ANALYSIS)
+      throw new Error('Too many files');
+    const paths = new Set<string>(),
+      ids = new Set<string>();
+    let bytes = 0;
+    const parsed: FileAnalysisResult[] = [];
+    const inputs: SourceFileInput[] = [];
+    const skipped: {
+      path: string;
+      fileId: string;
+      reason: Extract<AnalyzeFileResult, { status: 'SKIPPED' }>['reason'];
+    }[] = [];
+    for (const file of files) {
+      if (file.analysisId !== files[0].analysisId)
+        throw new Error('Mixed analysis IDs');
+      const path = repositoryPath(file.path);
+      if (paths.has(path) || ids.has(file.fileId))
+        throw new Error('Duplicate path or file ID');
+      paths.add(path);
+      ids.add(file.fileId);
+      bytes += Buffer.byteLength(file.content, 'utf8');
+      if (bytes > ANALYSIS_LIMITS.MAX_TOTAL_SOURCE_BYTES)
+        throw new Error('Source byte limit exceeded');
+      const input = { ...file, path };
+      const output = await this.analyzeFile(input);
+      if (output.status === 'SKIPPED') {
+        skipped.push({ path, fileId: file.fileId, reason: output.reason });
+        continue;
+      }
+      inputs.push(input);
+      parsed.push(output.result);
+    }
+    if (parsed.length) resolveRepository(inputs, parsed, options);
+    return { parsed, skipped };
   }
 }
