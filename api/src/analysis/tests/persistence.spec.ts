@@ -1,0 +1,163 @@
+import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'node:crypto';
+import { it, expect, describe, afterAll, beforeAll, vi } from 'vitest';
+import { PrismaService } from '../../prisma/prisma.service.js';
+import { GitHubService } from '../../github/github.service.js';
+import { RepositoriesService } from '../../repositories/repositories.service.js';
+import { AnalysisService } from '../analysis.service.js';
+import { ParserRegistryService } from '../parsers/parser-registry.service.js';
+import { TypeScriptParser } from '../parsers/typescript.parser.js';
+import { SnapshotAnalysisService } from '../persistence/snapshot-analysis.service.js';
+
+const url = process.env.TEST_DATABASE_URL;
+describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
+  const repositoryId = randomUUID();
+  const shas = [randomUUID(), randomUUID(), randomUUID()];
+  const sources = [
+    "import {add} from './math'; export function run(){return add(1,2)}",
+    'export function add(a:number,b:number){return a+b}',
+    'const broken = ;',
+  ];
+  let db: PrismaService;
+  let service: SnapshotAnalysisService;
+  let analyzer: AnalysisService;
+  let repos: RepositoriesService;
+  beforeAll(async () => {
+    const config = new ConfigService({ DATABASE_URL: url });
+    db = new PrismaService(config);
+    repos = new RepositoriesService(db, new GitHubService(config));
+    const registry = new ParserRegistryService();
+    registry.register(new TypeScriptParser());
+    analyzer = new AnalysisService(registry);
+    service = new SnapshotAnalysisService(db, repos, analyzer);
+    await db.repository.create({
+      data: {
+        id: repositoryId,
+        owner: 'spectra-test',
+        name: repositoryId,
+        url: 'https://example.invalid/' + repositoryId,
+        githubId: BigInt('0x' + repositoryId.replaceAll('-', '').slice(0, 15)),
+      },
+    });
+    await db.blobCache.createMany({
+      data: shas.map((sha, i) => ({ sha, content: sources[i] })),
+    });
+  });
+  afterAll(async () => {
+    try {
+      await db.repository.deleteMany({ where: { id: repositoryId } });
+      await db.blobCache.deleteMany({ where: { sha: { in: shas } } });
+    } finally {
+      await db.$disconnect();
+    }
+  });
+  async function snapshot(broken = false) {
+    const row = await db.repositoryAnalysis.create({
+      data: {
+        repositoryId,
+        commitSha: randomUUID(),
+        files: {
+          create: broken
+            ? [{ path: 'broken.ts', sha: shas[2] }]
+            : [
+                { path: 'main.ts', sha: shas[0] },
+                { path: 'math.ts', sha: shas[1] },
+                { path: 'notes.md', sha: randomUUID() },
+              ],
+        },
+      },
+    });
+    return row.id;
+  }
+  it('saves real cross-file links, reuses cache and rebuilds without duplicates', async () => {
+    const id = await snapshot();
+    const first = await service.run(repositoryId, id);
+    expect(first).toMatchObject({
+      cached: false,
+      status: 'COMPLETED',
+      summary: { parsed: 2, unsupported: 1 },
+    });
+    const edge = await db.codeRelationship.findFirstOrThrow({
+      where: { analysisId: id, kind: 'CALLS' },
+      include: { source: true, target: true },
+    });
+    expect(edge.source.name).toBe('run');
+    expect(edge.target?.qualifiedName).toBe('math.ts.add');
+    const file = await db.repositoryFile.findFirstOrThrow({
+      where: { analysisId: id, path: 'main.ts' },
+    });
+    expect(file.astFacts).toMatchObject({ language: 'TYPESCRIPT' });
+    const read = vi.spyOn(repos, 'getFile');
+    try {
+      expect((await service.run(repositoryId, id)).cached).toBe(true);
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
+    const before = await db.codeSymbol.count({ where: { analysisId: id } });
+    expect((await service.run(repositoryId, id, {}, true)).cached).toBe(false);
+    expect(await db.codeSymbol.count({ where: { analysisId: id } })).toBe(
+      before,
+    );
+    expect(
+      (await service.run(repositoryId, id, { externalPackages: ['react'] }))
+        .cached,
+    ).toBe(false);
+  });
+  it('rolls back bad foreign keys, marks failure and retries', async () => {
+    const id = await snapshot();
+    await service.run(repositoryId, id);
+    const old = await db.codeSymbol.findFirstOrThrow({
+      where: { analysisId: id },
+    });
+    const original = analyzer.analyzeRepository.bind(analyzer);
+    const spy = vi
+      .spyOn(analyzer, 'analyzeRepository')
+      .mockImplementationOnce(async (files) => {
+        const result = await original(files);
+        result.parsed[0].relationships[0].sourceId = randomUUID();
+        return result;
+      });
+    try {
+      await expect(
+        service.run(repositoryId, id, {}, true),
+      ).rejects.toMatchObject({ code: 'P2003' });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(
+      await db.codeSymbol.findUnique({ where: { id: old.id } }),
+    ).toBeTruthy();
+    expect(
+      (await db.repositoryAnalysis.findUniqueOrThrow({ where: { id } }))
+        .staticAnalysisStatus,
+    ).toBe('FAILED');
+    expect((await service.run(repositoryId, id)).status).toBe('COMPLETED');
+  });
+  it('does not cache syntax errors as a complete graph', async () => {
+    const id = await snapshot(true);
+    expect((await service.run(repositoryId, id)).status).toBe('PARTIAL');
+    expect((await service.run(repositoryId, id)).cached).toBe(false);
+  });
+  it('rejects the wrong repository and concurrent runs, recovers expired claims', async () => {
+    const id = await snapshot();
+    await expect(service.run(randomUUID(), id)).rejects.toMatchObject({
+      status: 404,
+    });
+    await db.repositoryAnalysis.update({
+      where: { id },
+      data: {
+        staticAnalysisStatus: 'RUNNING',
+        staticAnalysisStartedAt: new Date(),
+      },
+    });
+    await expect(service.run(repositoryId, id)).rejects.toMatchObject({
+      status: 409,
+    });
+    await db.repositoryAnalysis.update({
+      where: { id },
+      data: { staticAnalysisStartedAt: new Date(0) },
+    });
+    expect((await service.run(repositoryId, id)).status).toBe('COMPLETED');
+  });
+});

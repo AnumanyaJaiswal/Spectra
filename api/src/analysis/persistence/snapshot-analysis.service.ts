@@ -1,0 +1,236 @@
+// Imported repository snapshot ka static analysis chalane, cache karne aur result database mein persist karne ke liye.
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
+import { PrismaService } from '../../prisma/prisma.service.js';
+import { RepositoriesService } from '../../repositories/repositories.service.js';
+import { AnalysisService } from '../analysis.service.js';
+import {
+  ANALYSIS_LIMITS as limits,
+  STATIC_ANALYSIS_VERSION,
+} from '../constants/analysis.constants.js';
+import type { ResolutionOptions } from '../resolution/repository-program.js';
+import type { SourceFileInput } from '../types/analysis.types.js';
+import { replaceGraph } from './graph-store.js';
+
+const version = STATIC_ANALYSIS_VERSION + '-graph.1';
+const leaseMs = 30 * 60 * 1000;
+
+@Injectable()
+export class SnapshotAnalysisService {
+  constructor(
+    private readonly db: PrismaService,
+    private readonly repos: RepositoriesService,
+    private readonly analyzer: AnalysisService,
+  ) {}
+
+  async run(
+    repositoryId: string,
+    analysisId: string,
+    options: ResolutionOptions = {},
+    force = false,
+  ) {
+    const runId = randomUUID();
+    const where = { id: analysisId, repositoryId };
+    // Lock briefly to decide which worker may start. No network fetches here.
+    const claim = await this.db.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM repository_analyses WHERE id=${analysisId}::uuid AND repository_id=${repositoryId}::uuid FOR UPDATE`;
+        const row = await tx.repositoryAnalysis.findFirst({ where });
+        if (!row) throw new NotFoundException('Snapshot not found');
+        const now = new Date();
+        if (
+          row.staticAnalysisStatus === 'RUNNING' &&
+          row.staticAnalysisStartedAt &&
+          now.getTime() - row.staticAnalysisStartedAt.getTime() < leaseMs
+        )
+          throw new ConflictException('Analysis already running');
+        const rows = await tx.repositoryFile.findMany({
+          where: { analysisId, type: 'blob' },
+          select: {
+            id: true,
+            path: true,
+            sha: true,
+            skipReason: true,
+            size: true,
+          },
+          orderBy: { path: 'asc' },
+        });
+        const cacheKey = createHash('sha256')
+          .update(
+            JSON.stringify([
+              analysisId,
+              row.commitSha,
+              version,
+              this.analyzer.getCapabilities(),
+              limits,
+              options,
+              rows,
+            ]),
+          )
+          .digest('hex');
+        const summary = row.staticAnalysisSummary;
+        if (
+          !force &&
+          row.staticAnalysisStatus === 'COMPLETED' &&
+          row.staticAnalysisVersion === version &&
+          summary &&
+          typeof summary === 'object' &&
+          !Array.isArray(summary) &&
+          summary.cacheKey === cacheKey
+        ) {
+          await tx.repositoryAnalysis.update({
+            where,
+            data: { lastAccessedAt: now },
+          });
+          return { hit: true as const, summary };
+        }
+        await tx.repositoryAnalysis.update({
+          where,
+          data: {
+            staticAnalysisStatus: 'RUNNING',
+            staticAnalysisStartedAt: now,
+            staticAnalysisCompletedAt: null,
+            staticAnalysisError: null,
+            staticAnalysisVersion: version,
+            staticAnalysisSummary: { runId, cacheKey },
+            lastAccessedAt: now,
+          },
+        });
+        return { hit: false as const, cacheKey, rows };
+      },
+      { maxWait: 10000, timeout: 30000 },
+    );
+    if (claim.hit)
+      return {
+        analysisId,
+        cached: true,
+        status: 'COMPLETED' as const,
+        summary: claim.summary,
+      };
+    const owned = {
+      ...where,
+      staticAnalysisStatus: 'RUNNING' as const,
+      staticAnalysisSummary: { path: ['runId'], equals: runId },
+    };
+    try {
+      const rows = claim.rows;
+      const inputs: SourceFileInput[] = [];
+      let unsupported = 0,
+        excluded = 0,
+        overLimit = 0,
+        unreadable = 0,
+        bytes = 0;
+      for (const row of rows) {
+        if (!this.analyzer.supportsFile(row.path)) {
+          unsupported++;
+          continue;
+        }
+        if (row.skipReason) {
+          if (row.skipReason === 'binary-or-invalid-utf8') unreadable++;
+          else excluded++;
+          continue;
+        }
+        if (
+          inputs.length >= limits.MAX_FILES_PER_ANALYSIS ||
+          (row.size ?? 0) > limits.MAX_FILE_SIZE ||
+          bytes + (row.size ?? 0) > limits.MAX_TOTAL_SOURCE_BYTES
+        ) {
+          overLimit++;
+          continue;
+        }
+        try {
+          const file = await this.repos.getFile(
+            repositoryId,
+            row.id,
+            analysisId,
+          );
+          if (file.sha !== row.sha || file.path !== row.path)
+            throw new Error('Snapshot changed');
+          const n = Buffer.byteLength(file.content, 'utf8');
+          if (
+            n > limits.MAX_FILE_SIZE ||
+            bytes + n > limits.MAX_TOTAL_SOURCE_BYTES
+          ) {
+            overLimit++;
+            continue;
+          }
+          bytes += n;
+          inputs.push({
+            analysisId,
+            fileId: row.id,
+            path: row.path,
+            sha: row.sha,
+            content: file.content,
+          });
+        } catch (error) {
+          if (!(error instanceof UnprocessableEntityException)) throw error;
+          unreadable++;
+        }
+      }
+      const { parsed, skipped } = await this.analyzer.analyzeRepository(
+        inputs,
+        options,
+      );
+      const syntaxErrors = parsed.reduce(
+        (total, f) =>
+          total + f.diagnostics.filter((d) => d.severity === 'ERROR').length,
+        0,
+      );
+      const status =
+        overLimit ||
+        unreadable ||
+        syntaxErrors ||
+        skipped.length ||
+        !parsed.length
+          ? ('PARTIAL' as const)
+          : ('COMPLETED' as const);
+      return await this.db.$transaction(
+        async (tx) => {
+          // This guarded update locks the row. A stale worker cannot replace a newer graph.
+          const lock = await tx.repositoryAnalysis.updateMany({
+            where: owned,
+            data: { lastAccessedAt: new Date() },
+          });
+          if (lock.count !== 1) throw new ConflictException('Run superseded');
+          const counts = await replaceGraph(tx, analysisId, parsed);
+          const summary = {
+            cacheKey: claim.cacheKey,
+            parsed: parsed.length,
+            unsupported,
+            excluded,
+            overLimit,
+            unreadable,
+            skipped: skipped.length,
+            syntaxErrors,
+            ...counts,
+          };
+          await tx.repositoryAnalysis.update({
+            where,
+            data: {
+              staticAnalysisStatus: status,
+              staticAnalysisCompletedAt: new Date(),
+              staticAnalysisSummary: summary,
+            },
+          });
+          return { analysisId, cached: false, status, summary };
+        },
+        { timeout: 60000, maxWait: 10000 },
+      );
+    } catch (error) {
+      await this.db.repositoryAnalysis.updateMany({
+        where: owned,
+        data: {
+          staticAnalysisStatus: 'FAILED',
+          staticAnalysisCompletedAt: new Date(),
+          staticAnalysisError: 'Static analysis failed. Check the worker logs.',
+        },
+      });
+      throw error;
+    }
+  }
+}

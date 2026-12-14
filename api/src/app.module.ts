@@ -1,3 +1,4 @@
+import { PersistenceModule } from './analysis/persistence/persistence.module.js';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { createObserveModule } from '@nestjs/observe';
@@ -27,6 +28,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     RepositoriesModule,
     ScannerModule,
     AnalysisModule,
+    PersistenceModule,
   ],
   controllers: [AppController],
   providers: [AppService],
