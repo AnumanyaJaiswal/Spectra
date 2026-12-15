@@ -1,3 +1,4 @@
+import { readRoutes } from '../routes/read-routes.js';
 import { GraphService } from '../graph/graph.service.js';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
@@ -223,6 +224,33 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
       unresolved: 0,
     });
     expect(graph.edges).toHaveLength(1);
+    expect((await service.run(repositoryId, id)).cached).toBe(true);
+  });
+  it('persists route facts and joins direct calls without duplicating graph edges', async () => {
+    const id = await snapshot();
+    const sha = randomUUID();
+    shas.push(sha);
+    await db.blobCache.create({
+      data: {
+        sha,
+        content:
+          "import {Controller,Get} from '@nestjs/common'; import {run} from './main'; @Controller('test') class C{@Get(':id') find(){return run()}}",
+      },
+    });
+    await db.repositoryFile.create({
+      data: { analysisId: id, path: 'c.ts', sha },
+    });
+    await expect(readRoutes(db, repositoryId, id)).rejects.toThrow();
+    expect(await service.run(repositoryId, id)).toMatchObject({
+      summary: { routes: 1 },
+    });
+    const result = await readRoutes(db, repositoryId, id);
+    expect(result.routes).toMatchObject([{ path: '/test/:id', file: 'c.ts' }]);
+    expect(
+      result.callsByHandler[result.routes[0].handlerId!][0].target
+        ?.qualifiedName,
+    ).toBe('main.ts.run');
+    await expect(readRoutes(db, randomUUID(), id)).rejects.toThrow();
     expect((await service.run(repositoryId, id)).cached).toBe(true);
   });
 });

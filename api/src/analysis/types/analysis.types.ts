@@ -6,9 +6,7 @@ import type {
   ResolutionStatus,
 } from '../../generated/prisma/enums.js';
 
-import type {
-  SUPPORTED_EXTENSIONS,
-} from '../constants/analysis.constants.js';
+import type { SUPPORTED_EXTENSIONS } from '../constants/analysis.constants.js';
 
 export type AnalysisLanguage = keyof typeof SUPPORTED_EXTENSIONS;
 
@@ -147,6 +145,7 @@ export interface AnalysisDiagnostic {
 }
 
 export interface FileAnalysisResult {
+  routes?: RouteFact[];
   fileId: string;
 
   analysisId: string;
@@ -170,4 +169,17 @@ export interface FileAnalysisResult {
   relationships: ExtractedRelationship[];
 
   diagnostics: AnalysisDiagnostic[];
+}
+export interface RouteFact {
+  framework: 'NestJS' | 'Express';
+  method: string;
+  path: string | null;
+  scope: 'CONTROLLER' | 'APP' | 'ROUTER' | 'DYNAMIC';
+  parameters: string[];
+  controller: string | null;
+  handlerId: string | null;
+  handler: string;
+  line: number;
+  middleware: string[];
+  decorators: string[];
 }

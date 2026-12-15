@@ -18,7 +18,7 @@ import type { SourceFileInput } from '../types/analysis.types.js';
 import { discoverPackages } from '../resolution/import-policy.js';
 import { replaceGraph } from './graph-store.js';
 
-const version = STATIC_ANALYSIS_VERSION + '-graph.2';
+const version = STATIC_ANALYSIS_VERSION + '-graph.3';
 const leaseMs = 30 * 60 * 1000;
 
 @Injectable()
@@ -212,6 +212,7 @@ export class SnapshotAnalysisService {
           const summary = {
             cacheKey: claim.cacheKey,
             parsed: parsed.length,
+            routes: parsed.reduce((n, f) => n + (f.routes?.length ?? 0), 0),
             manifestWarnings: warnings,
             packageScopes: scopes.size,
             assets: parsed.reduce(

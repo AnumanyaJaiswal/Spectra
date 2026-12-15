@@ -60,6 +60,7 @@ export async function replaceGraph(
           exports: f.exports,
           calls: f.calls,
           diagnostics: f.diagnostics,
+          routes: f.routes ?? [],
         }),
       },
     });

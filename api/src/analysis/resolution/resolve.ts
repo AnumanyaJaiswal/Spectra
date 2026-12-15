@@ -1,3 +1,4 @@
+import { detectRoutes } from '../routes/detect.js';
 // Pehle parser ne identify kiya tha ki kaun sa function call ho raha hai, kaun si file import ho rahi hai. Ab ye code pata lagata hai ki actually woh function ya class repository mein kahan defined hai.
 
 import { assetKind } from './import-policy.js';
@@ -160,4 +161,5 @@ export function resolveRepository(
       }
     }
   }
+  detectRoutes(results, sources, root, checker, declaration, target);
 }
