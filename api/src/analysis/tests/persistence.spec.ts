@@ -1,3 +1,4 @@
+import { GraphService } from '../graph/graph.service.js';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { it, expect, describe, afterAll, beforeAll, vi } from 'vitest';
@@ -159,5 +160,36 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
       data: { staticAnalysisStartedAt: new Date(0) },
     });
     expect((await service.run(repositoryId, id)).status).toBe('COMPLETED');
+  });
+  it('reads only the requested snapshot and rejects unavailable graphs', async () => {
+    const graph = new GraphService(db);
+    const id = await snapshot();
+    await expect(
+      graph.getGraph(repositoryId, id, 'calls'),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      graph.getGraph(randomUUID(), id, 'calls'),
+    ).rejects.toMatchObject({ status: 404 });
+    await service.run(repositoryId, id);
+    const calls = await graph.getGraph(repositoryId, id, 'calls');
+    const names = new Map(calls.nodes.map((n) => [n.id, n.qualifiedName]));
+    expect(
+      calls.edges.map((e) => [names.get(e.source), names.get(e.target)]),
+    ).toEqual([['main.ts.run', 'math.ts.add']]);
+    const files = await graph.getGraph(repositoryId, id, 'files');
+    expect(files.edges).toMatchObject([{ kind: 'IMPORTS', count: 1 }]);
+    await db.repositoryAnalysis.update({
+      where: { id },
+      data: { staticAnalysisStatus: 'FAILED' },
+    });
+    await expect(
+      graph.getGraph(repositoryId, id, 'files'),
+    ).rejects.toMatchObject({ status: 409 });
+    const partial = await snapshot(true);
+    await service.run(repositoryId, partial);
+    expect(
+      (await graph.getGraph(repositoryId, partial, 'files'))
+        .staticAnalysisStatus,
+    ).toBe('PARTIAL');
   });
 });

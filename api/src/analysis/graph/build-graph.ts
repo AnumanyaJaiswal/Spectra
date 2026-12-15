@@ -1,0 +1,142 @@
+// Database se humein do important cheezein milengi.
+// - CodeSymbol — Graph ke nodes.
+// - CodeRelationship — Graph ke edges.
+// build-graph.ts inse ye graph generate karegi.
+
+import type {
+  CodeSymbol,
+  CodeRelationship,
+} from '../../generated/prisma/client.js';
+import { cyclicGroups, neighborhood } from './topology.js';
+
+export const kinds = {
+  files: ['IMPORTS', 'EXPORTS', 'DEPENDS_ON'],
+  calls: ['CALLS'],
+  inheritance: ['EXTENDS', 'IMPLEMENTS'],
+} satisfies Record<string, CodeRelationship['kind'][]>;
+export type View = keyof typeof kinds;
+export type Focus = { id: string; depth: number; direction: 'in' | 'out' };
+type SymbolRow = Pick<
+  CodeSymbol,
+  'id' | 'fileId' | 'qualifiedName' | 'kind' | 'startLine'
+>;
+type Relation = Pick<
+  CodeRelationship,
+  'sourceId' | 'targetId' | 'kind' | 'resolution' | 'line'
+>;
+type Link = {
+  source: string;
+  target: string;
+  kind: Relation['kind'];
+  count: number;
+  lines: number[];
+};
+
+export function buildGraph(
+  view: View,
+  symbols: SymbolRow[],
+  relations: Relation[],
+  focus?: Focus,
+) {
+  const byId = new Map(symbols.map((s) => [s.id, s]));
+  const files = new Map(
+    symbols.filter((s) => s.kind === 'FILE').map((s) => [s.fileId, s]),
+  );
+  const selected = new Map<string, SymbolRow>();
+  for (const s of symbols) {
+    const include =
+      view === 'files'
+        ? s.kind === 'FILE'
+        : view === 'calls'
+          ? ['METHOD', 'FUNCTION', 'CONSTRUCTOR'].includes(s.kind)
+          : ['CLASS', 'INTERFACE'].includes(s.kind);
+    if (include) selected.set(s.id, s);
+  }
+  const grouped = new Map<string, Link>();
+  const omitted = { external: 0, unresolved: 0, missing: 0 };
+  const allowed = new Set<Relation['kind']>(kinds[view]);
+  for (const r of relations) {
+    if (!allowed.has(r.kind)) continue;
+    if (r.resolution === 'EXTERNAL') {
+      omitted.external++;
+      continue;
+    }
+    if (r.resolution !== 'RESOLVED' || !r.targetId) {
+      omitted.unresolved++;
+      continue;
+    }
+    let a = byId.get(r.sourceId),
+      b = byId.get(r.targetId);
+    if (view === 'files') {
+      a = a && files.get(a.fileId);
+      b = b && files.get(b.fileId);
+      // Local exports are declarations, not file dependencies.
+      if (a && b && a.id === b.id && r.kind === 'EXPORTS') continue;
+    }
+    if (!a || !b) {
+      omitted.missing++;
+      continue;
+    }
+    selected.set(a.id, a);
+    selected.set(b.id, b);
+    const key = [a.id, r.kind, b.id].join(':');
+    const link: Link = grouped.get(key) ?? {
+      source: a.id,
+      target: b.id,
+      kind: r.kind,
+      count: 0,
+      lines: [],
+    };
+    link.count++;
+    if (
+      r.line !== null &&
+      link.lines.length < 10 &&
+      !link.lines.includes(r.line)
+    )
+      link.lines.push(r.line);
+    grouped.set(key, link);
+  }
+  let edges = [...grouped.values()];
+  let nodes = [...selected.values()].sort(
+    (a, b) =>
+      a.qualifiedName.localeCompare(b.qualifiedName) ||
+      a.startLine - b.startLine ||
+      a.id.localeCompare(b.id),
+  );
+  if (focus) {
+    if (
+      !Number.isInteger(focus.depth) ||
+      focus.depth < 0 ||
+      focus.depth > 10 ||
+      !['in', 'out'].includes(focus.direction)
+    )
+      throw new Error('Expected depth 0..10 and in or out');
+    const keep = neighborhood(
+      nodes.map((n) => n.id),
+      edges,
+      focus.id,
+      focus.depth,
+      focus.direction === 'in',
+    );
+    nodes = nodes.filter((n) => keep.has(n.id));
+    edges = edges.filter((e) => keep.has(e.source) && keep.has(e.target));
+  }
+  const degrees = new Map(
+    nodes.map((n) => [n.id, { incoming: 0, outgoing: 0 }]),
+  );
+  for (const e of edges) {
+    degrees.get(e.source)!.outgoing++;
+    degrees.get(e.target)!.incoming++;
+  }
+  return {
+    view,
+    focus: focus ?? null,
+    omittedInFullView: omitted,
+    nodes: nodes.map((n) => ({ ...n, ...degrees.get(n.id)! })),
+    edges,
+    cycleGroups: cyclicGroups(
+      nodes.map((n) => n.id),
+      edges,
+    ),
+  };
+}

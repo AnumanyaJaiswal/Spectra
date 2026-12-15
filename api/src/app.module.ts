@@ -9,6 +9,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
 import { RepositoriesModule } from './repositories/repositories.module.js';
 import { ScannerModule } from './scanner/scanner.module.js';
 import { AnalysisModule } from './analysis/analysis.module.js';
+import { GraphModule } from './analysis/graph/graph.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -29,6 +30,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ScannerModule,
     AnalysisModule,
     PersistenceModule,
+    GraphModule,
   ],
   controllers: [AppController],
   providers: [AppService],
