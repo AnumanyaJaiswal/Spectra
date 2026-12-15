@@ -1,5 +1,6 @@
 // analyzeRepository se resolver ko mili files ka in-memory TypeScript project banata hai. Compiler ko batata hai ki kaunsi file kahan available hai.
 
+import { declaredExternal, type PackageScopes } from './import-policy.js';
 import * as ts from 'typescript';
 import { posix } from 'node:path';
 import type { SourceFileInput } from '../types/analysis.types.js';
@@ -7,6 +8,7 @@ import { getScriptConfiguration } from '../utils/typescript-ast.util.js';
 
 export interface ResolutionOptions {
   // Paths use the repository root as their base.
+  packageScopes?: PackageScopes;
   paths?: Record<string, string[]>;
   // Explicit package names, e.g. ['react', '@nestjs/common'].
   externalPackages?: readonly string[];
@@ -105,7 +107,14 @@ export function repositoryProgram(
       .split('/')
       .slice(0, spec.startsWith('@') ? 2 : 1)
       .join('/');
-    const external = !file && (spec.startsWith('node:') || packages.has(pkg));
+    const external =
+      !file &&
+      (packages.has(pkg) ||
+        declaredExternal(
+          spec,
+          from.slice(root.length + 1),
+          config.packageScopes,
+        ));
     return { file, external };
   }
   return { sources, checker, lookup, root };

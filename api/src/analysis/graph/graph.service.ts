@@ -1,13 +1,3 @@
-// Ye database aur graph generation logic ke beech connection banayegi.
-
-// Iska kaam hai:
-// 1. Repository ID aur analysis ID validate karna.
-// 2. Check karna ki Step 6 ka analysis complete hua hai ya nahi.
-// 3. PostgreSQL se code symbols fetch karna.
-// 4. Required relationships fetch karna.
-// 5. buildGraph() call karna.
-// 6. Final graph return karna.
-
 import {
   ConflictException,
   Injectable,
@@ -59,6 +49,7 @@ export class GraphService {
             targetId: true,
             kind: true,
             resolution: true,
+            metadata: view === 'files',
             line: true,
           },
           orderBy: [{ line: 'asc' }, { id: 'asc' }],

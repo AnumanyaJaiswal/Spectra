@@ -23,7 +23,7 @@ type SymbolRow = Pick<
 type Relation = Pick<
   CodeRelationship,
   'sourceId' | 'targetId' | 'kind' | 'resolution' | 'line'
->;
+> & { metadata?: unknown };
 type Link = {
   source: string;
   target: string;
@@ -54,9 +54,25 @@ export function buildGraph(
   }
   const grouped = new Map<string, Link>();
   const omitted = { external: 0, unresolved: 0, missing: 0 };
+  const assets = { STYLE: 0, IMAGE: 0, FONT: 0, MEDIA: 0 };
   const allowed = new Set<Relation['kind']>(kinds[view]);
   for (const r of relations) {
     if (!allowed.has(r.kind)) continue;
+    const meta = r.metadata;
+    if (
+      view === 'files' &&
+      r.resolution === 'INFERRED' &&
+      meta &&
+      typeof meta === 'object' &&
+      'classification' in meta &&
+      meta.classification === 'ASSET' &&
+      'assetKind' in meta &&
+      typeof meta.assetKind === 'string' &&
+      Object.hasOwn(assets, meta.assetKind)
+    ) {
+      assets[meta.assetKind as keyof typeof assets]++;
+      continue;
+    }
     if (r.resolution === 'EXTERNAL') {
       omitted.external++;
       continue;
@@ -131,7 +147,14 @@ export function buildGraph(
   return {
     view,
     focus: focus ?? null,
-    omittedInFullView: omitted,
+    omittedInFullView:
+      view === 'files'
+        ? {
+            ...omitted,
+            assets: Object.values(assets).reduce((a, b) => a + b, 0),
+          }
+        : omitted,
+    assetKindsInFullView: view === 'files' ? assets : undefined,
     nodes: nodes.map((n) => ({ ...n, ...degrees.get(n.id)! })),
     edges,
     cycleGroups: cyclicGroups(

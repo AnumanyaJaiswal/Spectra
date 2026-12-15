@@ -1,5 +1,7 @@
 // Pehle parser ne identify kiya tha ki kaun sa function call ho raha hai, kaun si file import ho rahi hai. Ab ye code pata lagata hai ki actually woh function ya class repository mein kahan defined hai.
 
+import { assetKind } from './import-policy.js';
+import { indexDefaultValue } from './default-export.js';
 import * as ts from 'typescript';
 import type {
   ExtractedSymbol,
@@ -27,6 +29,7 @@ export function resolveRepository(
   const roots = new Map<string, ExtractedSymbol>();
   for (const r of results) {
     const name = root + '/' + r.path;
+    indexDefaultValue(sources.get(name)!, r);
     roots.set(name, r.symbols[0]);
     for (const s of r.symbols.slice(1)) index.set(name + '#' + key(s.range), s);
   }
@@ -94,7 +97,19 @@ export function resolveRepository(
           edge.resolution = 'EXTERNAL';
           continue;
         }
-        if (!file) continue;
+        if (!file) {
+          const category = assetKind(spec);
+          if (category) {
+            edge.resolution = 'INFERRED';
+            edge.metadata = {
+              ...edge.metadata,
+              classification: 'ASSET',
+              assetKind: category,
+              specifier: spec,
+            };
+          }
+          continue;
+        }
         if (edge.kind === 'IMPORTS' || edge.targetName === '*')
           hit = roots.get(file.fileName);
         else {

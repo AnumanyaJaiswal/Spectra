@@ -192,4 +192,37 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
         .staticAnalysisStatus,
     ).toBe('PARTIAL');
   });
+  it('loads packages on cache miss and reports assets separately after persistence', async () => {
+    const id = await snapshot();
+    const data = [
+      ['package.json', '{"dependencies":{"react":"^19"}}'],
+      [
+        'more.ts',
+        "import 'react'; import './style.css'; import './logo.png'; export default {a:1}",
+      ],
+    ];
+    for (const [path, content] of data) {
+      const sha = randomUUID();
+      shas.push(sha);
+      await db.blobCache.create({ data: { sha, content } });
+      await db.repositoryFile.create({ data: { analysisId: id, path, sha } });
+    }
+    expect(await service.run(repositoryId, id)).toMatchObject({
+      status: 'COMPLETED',
+      summary: { assets: 2, defaultValues: 1 },
+    });
+    const graph = await new GraphService(db).getGraph(
+      repositoryId,
+      id,
+      'files',
+    );
+    expect(graph.omittedInFullView).toEqual({
+      external: 1,
+      assets: 2,
+      missing: 0,
+      unresolved: 0,
+    });
+    expect(graph.edges).toHaveLength(1);
+    expect((await service.run(repositoryId, id)).cached).toBe(true);
+  });
 });

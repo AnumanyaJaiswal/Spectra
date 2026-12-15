@@ -15,9 +15,10 @@ import {
 } from '../constants/analysis.constants.js';
 import type { ResolutionOptions } from '../resolution/repository-program.js';
 import type { SourceFileInput } from '../types/analysis.types.js';
+import { discoverPackages } from '../resolution/import-policy.js';
 import { replaceGraph } from './graph-store.js';
 
-const version = STATIC_ANALYSIS_VERSION + '-graph.1';
+const version = STATIC_ANALYSIS_VERSION + '-graph.2';
 const leaseMs = 30 * 60 * 1000;
 
 @Injectable()
@@ -31,7 +32,7 @@ export class SnapshotAnalysisService {
   async run(
     repositoryId: string,
     analysisId: string,
-    options: ResolutionOptions = {},
+    options: Omit<ResolutionOptions, 'packageScopes'> = {},
     force = false,
   ) {
     const runId = randomUUID();
@@ -119,6 +120,15 @@ export class SnapshotAnalysisService {
     };
     try {
       const rows = claim.rows;
+      const { scopes, warnings } = await discoverPackages(rows, async (id) => {
+        try {
+          return (await this.repos.getFile(repositoryId, id, analysisId))
+            .content;
+        } catch (error) {
+          if (error instanceof UnprocessableEntityException) return '';
+          throw error;
+        }
+      });
       const inputs: SourceFileInput[] = [];
       let unsupported = 0,
         excluded = 0,
@@ -174,7 +184,7 @@ export class SnapshotAnalysisService {
       }
       const { parsed, skipped } = await this.analyzer.analyzeRepository(
         inputs,
-        options,
+        { ...options, packageScopes: scopes },
       );
       const syntaxErrors = parsed.reduce(
         (total, f) =>
@@ -182,6 +192,7 @@ export class SnapshotAnalysisService {
         0,
       );
       const status =
+        warnings.length ||
         overLimit ||
         unreadable ||
         syntaxErrors ||
@@ -201,6 +212,22 @@ export class SnapshotAnalysisService {
           const summary = {
             cacheKey: claim.cacheKey,
             parsed: parsed.length,
+            manifestWarnings: warnings,
+            packageScopes: scopes.size,
+            assets: parsed.reduce(
+              (n, f) =>
+                n +
+                f.relationships.filter(
+                  (e) => e.metadata?.classification === 'ASSET',
+                ).length,
+              0,
+            ),
+            defaultValues: parsed.reduce(
+              (n, f) =>
+                n +
+                f.symbols.filter((s) => s.metadata?.synthetic === true).length,
+              0,
+            ),
             unsupported,
             excluded,
             overLimit,
