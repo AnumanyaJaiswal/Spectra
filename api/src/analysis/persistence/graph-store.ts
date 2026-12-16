@@ -16,10 +16,24 @@ export async function replaceGraph(
   const size = ANALYSIS_LIMITS.DATABASE_BATCH_SIZE;
   await tx.codeRelationship.deleteMany({ where: { analysisId } });
   await tx.codeSymbol.deleteMany({ where: { analysisId } });
-  await tx.repositoryFile.updateMany({
-    where: { analysisId },
-    data: { astFacts: Prisma.DbNull },
-  });
+  const ids = files.map((f) => f.fileId);
+  const keep = ids.length
+    ? Prisma.sql`AND id NOT IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})`
+    : Prisma.empty;
+  await tx.$executeRaw`UPDATE repository_files SET ast_facts=NULL
+    WHERE analysis_id=${analysisId}::uuid AND ast_facts IS NOT NULL ${keep}`;
+  const facts: string[] = [];
+  let bytes = 0;
+  async function flush() {
+    if (!facts.length) return;
+    const count = await tx.$executeRaw`
+      UPDATE repository_files f SET ast_facts=u.facts
+      FROM jsonb_to_recordset(${'[' + facts.join(',') + ']'}::jsonb) AS u(id uuid,facts jsonb)
+      WHERE f.analysis_id=${analysisId}::uuid AND f.id=u.id`;
+    if (count !== facts.length) throw new Error('Snapshot file mismatch');
+    facts.length = 0;
+    bytes = 0;
+  }
   const symbols: Prisma.CodeSymbolCreateManyInput[] = [];
   const edges: Prisma.CodeRelationshipCreateManyInput[] = [];
   for (const f of files) {
@@ -49,22 +63,25 @@ export async function replaceGraph(
         metadata: json({ ...metadata, range }),
       });
     }
-    await tx.repositoryFile.update({
-      where: { analysisId_id: { analysisId, id: f.fileId } },
-      data: {
-        astFacts: json({
-          language: f.language,
-          parser: f.parser,
-          parserVersion: f.parserVersion,
-          imports: f.imports,
-          exports: f.exports,
-          calls: f.calls,
-          diagnostics: f.diagnostics,
-          routes: f.routes ?? [],
-        }),
+    const item = JSON.stringify({
+      id: f.fileId,
+      facts: {
+        language: f.language,
+        parser: f.parser,
+        parserVersion: f.parserVersion,
+        imports: f.imports,
+        exports: f.exports,
+        calls: f.calls,
+        diagnostics: f.diagnostics,
+        routes: f.routes ?? [],
       },
     });
+    const length = Buffer.byteLength(item);
+    if (facts.length >= size || bytes + length > 2 * 1024 * 1024) await flush();
+    facts.push(item);
+    bytes += length;
   }
+  await flush();
   for (let i = 0; i < symbols.length; i += size)
     await tx.codeSymbol.createMany({ data: symbols.slice(i, i + size) });
   // All files' symbols must exist before cross-file edges are inserted.

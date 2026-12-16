@@ -229,6 +229,86 @@ export class RepositoriesService {
     return { analysisId: snapshot.id, commitSha: snapshot.commitSha, entries };
   }
 
+  // Internal analysis path. Never trust IDs or SHAs supplied by a caller.
+  async readAnalysisBatch(
+    repositoryId: string,
+    analysisId: string,
+    files: readonly { id: string; sha: string; path: string }[],
+    concurrency: number,
+  ) {
+    const result = new Map<string, string>();
+    if (!files.length) return result;
+    if (
+      files.length > 20 ||
+      !Number.isInteger(concurrency) ||
+      concurrency < 1 ||
+      concurrency > 5
+    )
+      throw new Error('Invalid analysis batch');
+    const rows = await this.prisma.$queryRaw<
+      { id: string; sha: string; path: string; owner: string; name: string }[]
+    >`
+      SELECT f.id,f.sha,f.path,r.owner,r.name FROM repository_files f
+      JOIN repository_analyses a ON a.id=f.analysis_id
+      JOIN repositories r ON r.id=a.repository_id
+      WHERE a.id=${analysisId}::uuid AND r.id=${repositoryId}::uuid
+      AND f.type='blob' AND f.skip_reason IS NULL
+      AND f.id IN (${Prisma.join(files.map((f) => Prisma.sql`${f.id}::uuid`))})`;
+    const verified = new Map(rows.map((r) => [r.id, r]));
+    if (
+      rows.length !== files.length ||
+      files.some((f) => {
+        const row = verified.get(f.id);
+        return !row || row.path !== f.path || row.sha !== f.sha;
+      })
+    )
+      throw new NotFoundException('Snapshot changed or file unavailable');
+    const { owner, name } = rows[0];
+    const shas = [...new Set(files.map((f) => f.sha))].sort();
+    const hits = await this.prisma.$queryRaw<
+      { sha: string; content: string }[]
+    >`
+      UPDATE blob_cache SET last_accessed_at=CURRENT_TIMESTAMP
+      WHERE sha IN (${Prisma.join(shas)}) AND last_accessed_at>=${blobCutoff()}
+      RETURNING sha,content`;
+    const text = new Map(hits.map((h) => [h.sha, h.content]));
+    const missing = shas.filter((sha) => !text.has(sha));
+    const binary = new Set<string>();
+    for (let i = 0; i < missing.length; i += concurrency) {
+      const group = missing.slice(i, i + concurrency);
+      const responses = await Promise.allSettled(
+        group.map((sha) => this.github.getText(owner, name, sha)),
+      );
+      for (const [j, response] of responses.entries()) {
+        if (response.status === 'rejected') {
+          if (response.reason instanceof UnprocessableEntityException) continue;
+          throw response.reason;
+        }
+        if (response.value === null) binary.add(group[j]);
+        else text.set(group[j], response.value);
+      }
+    }
+    const fresh = missing.filter((sha) => text.has(sha));
+    if (fresh.length)
+      await this.prisma.$executeRaw`
+      INSERT INTO blob_cache (sha,content) VALUES
+      ${Prisma.join(fresh.map((sha) => Prisma.sql`(${sha},${text.get(sha)!})`))}
+      ON CONFLICT (sha) DO UPDATE SET last_accessed_at=CURRENT_TIMESTAMP`;
+    if (binary.size)
+      await this.prisma.repositoryFile.updateMany({
+        where: {
+          analysisId,
+          id: { in: files.filter((f) => binary.has(f.sha)).map((f) => f.id) },
+        },
+        data: { skipReason: 'binary-or-invalid-utf8' },
+      });
+    for (const file of files) {
+      const content = text.get(file.sha);
+      if (content !== undefined) result.set(file.id, content);
+    }
+    return result;
+  }
+
   async getFile(repositoryId: string, fileId: string, analysisId?: string) {
     const snapshot = analysisId
       ? await this.getSnapshot(repositoryId, analysisId)

@@ -96,11 +96,14 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
       });
       expect(file.astFacts).toMatchObject({ language: 'TYPESCRIPT' });
       const read = vi.spyOn(repos, 'getFile');
+      const batch = vi.spyOn(repos, 'readAnalysisBatch');
       try {
         expect((await service.run(repositoryId, id)).cached).toBe(true);
         expect(read).not.toHaveBeenCalled();
+        expect(batch).not.toHaveBeenCalled();
       } finally {
         read.mockRestore();
+        batch.mockRestore();
       }
       const before = await db.codeSymbol.count({ where: { analysisId: id } });
       expect((await service.run(repositoryId, id, {}, true)).cached).toBe(
@@ -282,6 +285,77 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
       ).toBe('main.ts.run');
       await expect(readRoutes(db, randomUUID(), id)).rejects.toThrow();
       expect((await service.run(repositoryId, id)).cached).toBe(true);
+    },
+  );
+  it(
+    'checks ownership before fetching, deduplicates SHAs and clears stale facts',
+    dbTest,
+    async () => {
+      const sha = randomUUID(),
+        binary = randomUUID();
+      const github = new GitHubService(
+        new ConfigService({ DATABASE_URL: url }),
+      );
+      const fetch = vi
+        .spyOn(github, 'getText')
+        .mockImplementation(async (_owner, _repo, key) =>
+          key === binary ? null : 'export const a=1',
+        );
+      const loader = new RepositoriesService(db, github);
+      const engine = new SnapshotAnalysisService(db, loader, analyzer);
+      try {
+        const snap = await db.repositoryAnalysis.create({
+          data: {
+            repositoryId,
+            commitSha: randomUUID(),
+            files: {
+              create: [
+                { path: 'a.ts', sha },
+                { path: 'b.ts', sha },
+                { path: 'c.ts', sha: binary },
+                { path: 'old.md', sha: randomUUID(), astFacts: { old: true } },
+              ],
+            },
+          },
+          include: { files: true },
+        });
+        await expect(
+          loader.readAnalysisBatch(randomUUID(), snap.id, snap.files, 5),
+        ).rejects.toMatchObject({ status: 404 });
+        await expect(
+          loader.readAnalysisBatch(
+            repositoryId,
+            snap.id,
+            [{ ...snap.files[0], sha: randomUUID() }],
+            5,
+          ),
+        ).rejects.toMatchObject({ status: 404 });
+        expect(fetch).not.toHaveBeenCalled();
+        const first = await engine.run(repositoryId, snap.id);
+        expect(first).toMatchObject({
+          status: 'PARTIAL',
+          summary: { parsed: 2, unreadable: 1 },
+        });
+        expect(fetch).toHaveBeenCalledTimes(2);
+        const files = await db.repositoryFile.findMany({
+          where: { analysisId: snap.id },
+          orderBy: { path: 'asc' },
+        });
+        expect(files.map((f) => !!f.astFacts)).toEqual([
+          true,
+          true,
+          false,
+          false,
+        ]);
+        expect(files[2].skipReason).toBe('binary-or-invalid-utf8');
+        await engine.run(repositoryId, snap.id, {}, true);
+        expect(fetch).toHaveBeenCalledTimes(2);
+      } finally {
+        fetch.mockRestore();
+        await db.blobCache.deleteMany({
+          where: { sha: { in: [sha, binary] } },
+        });
+      }
     },
   );
 });
