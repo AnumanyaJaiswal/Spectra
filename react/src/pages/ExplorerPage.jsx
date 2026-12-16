@@ -1,3 +1,4 @@
+import AnalysisPanel from '../components/AnalysisPanel'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -78,6 +79,7 @@ export default function ExplorerPage({ repoId, analysisId }) {
           </div>
         )}
       </header>
+      {overview.isSuccess && <AnalysisPanel repoId={repoId} analysisId={analysisId} />}
 
       <div className="grid items-start gap-4 md:grid-cols-[minmax(220px,30%)_minmax(0,1fr)]">
         {tree.isPending && <p>Loading file tree…</p>}
