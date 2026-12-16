@@ -1,3 +1,4 @@
+import { NativeParser } from '../parsers/native/native.parser.js';
 import { AnalysisReader } from '../http/analysis-reader.js';
 import { JvmParser } from '../parsers/jvm/jvm.parser.js';
 import { PythonParser } from '../parsers/python/python.parser.js';
@@ -38,6 +39,7 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
     registry.register(new TypeScriptParser());
     registry.register(new PythonParser());
     registry.register(new JvmParser());
+    registry.register(new NativeParser());
     analyzer = new AnalysisService(registry);
     service = new SnapshotAnalysisService(db, repos, analyzer);
     await db.repository.create({
@@ -592,6 +594,55 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
           jvmRule: 'JUNIT_TEST_DEPENDENCY',
           jvmRole: 'testing',
         });
+        expect((await service.run(repositoryId, id)).cached).toBe(true);
+      } finally {
+        await db.blobCache.deleteMany({
+          where: { sha: { in: rows.map((r) => r.sha) } },
+        });
+      }
+    },
+  );
+  it(
+    'persists native includes and a C++ call to a C implementation',
+    dbTest,
+    async () => {
+      const rows = [
+        { path: 'sum.h', content: 'int sum(int a,int b);' },
+        {
+          path: 'sum.c',
+          content: '#include "sum.h"\nint sum(int a,int b){return a+b;}',
+        },
+        {
+          path: 'main.cpp',
+          content:
+            'extern "C" {\n#include "sum.h"\n}\nint main(){return sum(1,2);}',
+        },
+      ].map((row) => ({ ...row, sha: randomUUID() }));
+      try {
+        await db.blobCache.createMany({
+          data: rows.map(({ sha, content }) => ({ sha, content })),
+        });
+        const { id } = await db.repositoryAnalysis.create({
+          data: {
+            repositoryId,
+            commitSha: randomUUID(),
+            files: { create: rows.map(({ path, sha }) => ({ path, sha })) },
+          },
+        });
+        expect(await service.run(repositoryId, id)).toMatchObject({
+          status: 'COMPLETED',
+          summary: { parsed: 3, unresolved: 0 },
+        });
+        const graph = await new GraphService(db).getGraph(
+          repositoryId,
+          id,
+          'calls',
+        );
+        expect(graph.edges).toHaveLength(1);
+        expect(
+          graph.nodes.find((n) => n.id === graph.edges[0].target)
+            ?.qualifiedName,
+        ).toBe('sum.c.sum');
         expect((await service.run(repositoryId, id)).cached).toBe(true);
       } finally {
         await db.blobCache.deleteMany({

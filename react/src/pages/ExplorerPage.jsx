@@ -45,7 +45,13 @@ export default function ExplorerPage({ repoId, analysisId }) {
   const entries = tree.data?.entries || []
   const packages = scan.data?.report.packages || []
 
-  const languages = uniqueNames(packages.map((pkg) => pkg.language))
+  const languageBytes = overview.data?.analysis?.languages
+  const detectedLanguages = languageBytes && Object.keys(languageBytes).length
+    ? Object.entries(languageBytes)
+        .sort(([, left], [, right]) => right - left)
+        .map(([language]) => language)
+    : packages.map((pkg) => pkg.language)
+  const languages = uniqueNames(detectedLanguages)
   const frameworks = uniqueNames(
     packages.flatMap((pkg) => pkg.frameworks.map((framework) => framework.name)),
   )
