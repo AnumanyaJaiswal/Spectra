@@ -1,3 +1,5 @@
+import { JvmParser } from '../parsers/jvm/jvm.parser.js';
+import { PythonParser } from '../parsers/python/python.parser.js';
 import { readRoutes } from '../routes/read-routes.js';
 import { GraphService } from '../graph/graph.service.js';
 import { ConfigService } from '@nestjs/config';
@@ -33,6 +35,8 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
     repos = new RepositoriesService(db, new GitHubService(config));
     const registry = new ParserRegistryService();
     registry.register(new TypeScriptParser());
+    registry.register(new PythonParser());
+    registry.register(new JvmParser());
     analyzer = new AnalysisService(registry);
     service = new SnapshotAnalysisService(db, repos, analyzer);
     await db.repository.create({
@@ -355,6 +359,105 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
         await db.blobCache.deleteMany({
           where: { sha: { in: [sha, binary] } },
         });
+      }
+    },
+  );
+  it(
+    'persists Python links alongside TS and reuses the snapshot',
+    dbTest,
+    async () => {
+      const id = await snapshot();
+      const a = randomUUID(),
+        b = randomUUID();
+      try {
+        await db.blobCache.createMany({
+          data: [
+            {
+              sha: a,
+              content: 'from helper import add\ndef run(): return add(1,2)',
+            },
+            { sha: b, content: 'def add(x,y): return x+y' },
+          ],
+        });
+        await db.repositoryFile.createMany({
+          data: [
+            { analysisId: id, path: 'main.py', sha: a },
+            { analysisId: id, path: 'helper.py', sha: b },
+          ],
+        });
+        expect((await service.run(repositoryId, id)).status).toBe('COMPLETED');
+        const edge = await db.codeRelationship.findFirstOrThrow({
+          where: {
+            analysisId: id,
+            kind: 'CALLS',
+            source: { qualifiedName: 'main.py.run' },
+          },
+          include: { target: true },
+        });
+        expect(edge.target?.qualifiedName).toBe('helper.py.add');
+        expect((await service.run(repositoryId, id)).cached).toBe(true);
+      } finally {
+        await db.blobCache.deleteMany({ where: { sha: { in: [a, b] } } });
+      }
+    },
+  );
+  it(
+    'persists a Kotlin to Java call, reads the graph and reuses the result',
+    dbTest,
+    async () => {
+      const a = randomUUID(),
+        b = randomUUID();
+      try {
+        await db.blobCache.createMany({
+          data: [
+            {
+              sha: a,
+              content:
+                'package app\nimport lib.MathBox\nfun run() = MathBox.add(2)\n',
+            },
+            {
+              sha: b,
+              content:
+                'package lib; public class MathBox { public static int add(int x){return x+1;} }',
+            },
+          ],
+        });
+        const { id } = await db.repositoryAnalysis.create({
+          data: {
+            repositoryId,
+            commitSha: randomUUID(),
+            files: {
+              create: [
+                { path: 'Main.kt', sha: a },
+                { path: 'MathBox.java', sha: b },
+              ],
+            },
+          },
+        });
+        expect(await service.run(repositoryId, id)).toMatchObject({
+          status: 'COMPLETED',
+          summary: {
+            parsed: 2,
+            symbols: 5,
+            relationships: 5,
+            resolved: 5,
+            unresolved: 0,
+          },
+        });
+        const graph = await new GraphService(db).getGraph(
+          repositoryId,
+          id,
+          'calls',
+        );
+        expect(graph.edges).toHaveLength(1);
+        const names = new Map(graph.nodes.map((n) => [n.id, n.qualifiedName]));
+        expect(names.get(graph.edges[0].source)).toBe('Main.kt.run');
+        expect(names.get(graph.edges[0].target)).toBe(
+          'MathBox.java.MathBox.add',
+        );
+        expect((await service.run(repositoryId, id)).cached).toBe(true);
+      } finally {
+        await db.blobCache.deleteMany({ where: { sha: { in: [a, b] } } });
       }
     },
   );

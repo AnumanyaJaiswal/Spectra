@@ -1,3 +1,5 @@
+import { JvmParser } from './parsers/jvm/jvm.parser.js';
+import { PythonParser } from './parsers/python/python.parser.js';
 import { Module } from '@nestjs/common';
 import { AnalysisService } from './analysis.service.js';
 import { ParserRegistryService } from './parsers/parser-registry.service.js';
@@ -5,7 +7,7 @@ import { TypeScriptParser } from './parsers/typescript.parser.js';
 import type { CodeParser } from './types/parser.interface.js';
 
 // Add a parser here only when its implementation and tests are ready.
-const parsers = [TypeScriptParser];
+const parsers = [TypeScriptParser, PythonParser, JvmParser];
 
 @Module({
   providers: [

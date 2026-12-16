@@ -37,7 +37,16 @@ describe('AnalysisService', () => {
     expect(service.supportsFile('app.js')).toBe(true);
   });
 
+  it('registers Python in Nest', () => {
+    expect(service.supportsFile('main.py')).toBe(true);
+  });
+
+  it('registers Java and Kotlin in Nest', () => {
+    for (const path of ['App.java', 'Main.kt', 'script.kts'])
+      expect(service.supportsFile(path)).toBe(true);
+  });
+
   it('should reject unsupported files', () => {
-    expect(service.supportsFile('main.py')).toBe(false);
+    expect(service.supportsFile('main.unknown')).toBe(false);
   });
 });

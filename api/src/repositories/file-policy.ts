@@ -24,6 +24,7 @@ const supportedExtensions = new Set([
   '.ru',
   '.rs',
   '.kt',
+  '.kts',
   '.php',
   '.vue',
   '.svelte',
