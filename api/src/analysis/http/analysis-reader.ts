@@ -121,26 +121,47 @@ export class AnalysisReader {
   edges(repo: string, analysisId: string, q: EdgeQuery) {
     return this.ready(repo, analysisId, async (tx) =>
       page(
-        await tx.codeRelationship.findMany({
-          where: {
-            analysisId,
-            kind: q.kind,
-            sourceId: q.sourceId,
-            targetId: q.targetId,
-            id: q.after ? { gt: q.after } : undefined,
-          },
-          select: {
-            id: true,
-            sourceId: true,
-            targetId: true,
-            kind: true,
-            targetName: true,
-            resolution: true,
-            line: true,
-            column: true,
-          },
-          orderBy: { id: 'asc' },
-          take: q.limit + 1,
+        (
+          await tx.codeRelationship.findMany({
+            where: {
+              analysisId,
+              kind: q.kind,
+              resolution: q.resolution,
+              ...(q.jvmRole
+                ? { metadata: { path: ['jvmRole'], equals: q.jvmRole } }
+                : {}),
+              sourceId: q.sourceId,
+              targetId: q.targetId,
+              id: q.after ? { gt: q.after } : undefined,
+            },
+            select: {
+              id: true,
+              sourceId: true,
+              targetId: true,
+              kind: true,
+              targetName: true,
+              metadata: true,
+              resolution: true,
+              line: true,
+              column: true,
+            },
+            orderBy: { id: 'asc' },
+            take: q.limit + 1,
+          })
+        ).map(({ metadata, ...edge }) => {
+          if (
+            !metadata ||
+            typeof metadata !== 'object' ||
+            Array.isArray(metadata) ||
+            typeof metadata.jvmRole !== 'string'
+          )
+            return edge;
+          return {
+            ...edge,
+            jvmRole: metadata.jvmRole,
+            jvmRule: metadata.jvmRule ?? null,
+            evidence: metadata.evidence ?? null,
+          };
         }),
         q.limit,
       ),

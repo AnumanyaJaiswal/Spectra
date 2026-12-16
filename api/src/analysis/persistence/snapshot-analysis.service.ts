@@ -1,3 +1,8 @@
+import { loadPythonPackages } from '../parsers/python/packages.js';
+import { jvmReport } from '../parsers/jvm/report.js';
+import { loadJvmModules } from '../parsers/jvm/modules.js';
+import { analysisFailure, workerDiagnostic, type Stage } from './failure.js';
+import { Logger } from '@nestjs/common';
 // Imported repository snapshot ka static analysis chalane, cache karne aur result database mein persist karne ke liye.
 import {
   ConflictException,
@@ -32,7 +37,10 @@ export class SnapshotAnalysisService {
   async run(
     repositoryId: string,
     analysisId: string,
-    options: Omit<ResolutionOptions, 'packageScopes'> = {},
+    options: Omit<
+      ResolutionOptions,
+      'pythonPackages' | 'packageScopes' | 'jvmModules'
+    > = {},
     force = false,
     mode: 'direct' | 'enqueue' | 'worker' = 'direct',
   ) {
@@ -181,6 +189,7 @@ export class SnapshotAnalysisService {
       staticAnalysisStatus: 'RUNNING' as const,
       staticAnalysisSummary: { path: ['runId'], equals: runId },
     };
+    let stage: Stage = 'manifest';
     try {
       const rows = claim.rows;
       const { scopes, warnings } = await discoverPackages(rows, async (id) => {
@@ -192,6 +201,29 @@ export class SnapshotAnalysisService {
           throw error;
         }
       });
+      const jvm = rows.some((r) => /\.(java|kts?)$/i.test(r.path))
+        ? await loadJvmModules(rows, (batch) =>
+            this.repos.readAnalysisBatch(
+              repositoryId,
+              analysisId,
+              batch,
+              limits.FILE_CONCURRENCY,
+            ),
+          )
+        : { modules: new Map<string, Set<string>>(), warnings: [] };
+      warnings.push(...jvm.warnings);
+      const python = rows.some((r) => /\.py$/i.test(r.path))
+        ? await loadPythonPackages(rows, (batch) =>
+            this.repos.readAnalysisBatch(
+              repositoryId,
+              analysisId,
+              batch,
+              limits.FILE_CONCURRENCY,
+            ),
+          )
+        : { modules: new Map<string, Set<string>>(), warnings: [] };
+      warnings.push(...python.warnings);
+      stage = 'source';
       const inputs: SourceFileInput[] = [];
       let unsupported = 0,
         excluded = 0,
@@ -258,9 +290,15 @@ export class SnapshotAnalysisService {
           });
         }
       }
+      stage = 'parser';
       const { parsed, skipped } = await this.analyzer.analyzeRepository(
         inputs,
-        { ...options, packageScopes: scopes },
+        {
+          ...options,
+          packageScopes: scopes,
+          pythonPackages: python.modules,
+          jvmModules: jvm.modules,
+        },
       );
       const syntaxErrors = parsed.reduce(
         (total, f) =>
@@ -276,6 +314,7 @@ export class SnapshotAnalysisService {
         !parsed.length
           ? ('PARTIAL' as const)
           : ('COMPLETED' as const);
+      stage = 'database';
       return await this.db.$transaction(
         async (tx) => {
           // This guarded update locks the row. A stale worker cannot replace a newer graph.
@@ -290,6 +329,14 @@ export class SnapshotAnalysisService {
             parsed: parsed.length,
             routes: parsed.reduce((n, f) => n + (f.routes?.length ?? 0), 0),
             manifestWarnings: warnings,
+            pythonDependencies: new Set(
+              [...python.modules.values()].flatMap((v) => [...v]),
+            ).size,
+            jvm: jvmReport(parsed),
+            jvmModules: jvm.modules.size,
+            jvmDependencies: new Set(
+              [...jvm.modules.values()].flatMap((v) => [...v]),
+            ).size,
             packageScopes: scopes.size,
             assets: parsed.reduce(
               (n, f) =>
@@ -326,12 +373,17 @@ export class SnapshotAnalysisService {
         { timeout: 60000, maxWait: 10000 },
       );
     } catch (error) {
+      const reason = analysisFailure(error, stage);
+      Logger.error(
+        [analysisId, stage, reason, workerDiagnostic(error)].join(' '),
+        'SnapshotAnalysisService',
+      );
       await this.db.repositoryAnalysis.updateMany({
         where: owned,
         data: {
           staticAnalysisStatus: 'FAILED',
           staticAnalysisCompletedAt: new Date(),
-          staticAnalysisError: 'Static analysis failed. Check the worker logs.',
+          staticAnalysisError: reason,
         },
       });
       throw error;

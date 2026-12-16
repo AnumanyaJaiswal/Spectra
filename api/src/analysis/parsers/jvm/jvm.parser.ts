@@ -1,3 +1,4 @@
+import type { ResolutionOptions } from '../../resolution/repository-program.js';
 import { Injectable } from '@nestjs/common';
 import { createRequire } from 'node:module';
 import { Parser, Language } from 'web-tree-sitter';
@@ -23,7 +24,7 @@ async function load(lang: Lang) {
 @Injectable()
 export class JvmParser implements CodeParser {
   readonly name = 'tree-sitter-jvm';
-  readonly version = '1.0.0';
+  readonly version = '1.2.0';
   readonly languages = ['JAVA', 'KOTLIN'] as const;
   readonly extensions = [
     ...SUPPORTED_EXTENSIONS.JAVA,
@@ -53,7 +54,7 @@ export class JvmParser implements CodeParser {
       parser.delete();
     }
   }
-  resolve(batch: ParserBatch) {
-    resolveJvm(batch.results);
+  resolve(batch: ParserBatch, options: ResolutionOptions = {}) {
+    resolveJvm(batch.results, options.jvmModules);
   }
 }

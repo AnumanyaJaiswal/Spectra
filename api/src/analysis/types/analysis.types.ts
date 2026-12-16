@@ -171,7 +171,8 @@ export interface FileAnalysisResult {
   diagnostics: AnalysisDiagnostic[];
 }
 export interface RouteFact {
-  framework: 'NestJS' | 'Express';
+  framework:
+    'NestJS' | 'Express' | 'Spring Boot' | 'Flask' | 'Django' | 'FastAPI';
   method: string;
   path: string | null;
   scope: 'CONTROLLER' | 'APP' | 'ROUTER' | 'DYNAMIC';

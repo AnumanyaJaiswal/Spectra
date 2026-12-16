@@ -5,6 +5,7 @@ import type { CodeParser, ParserBatch } from '../../types/parser.interface.js';
 import type { SourceFileInput } from '../../types/analysis.types.js';
 import { SUPPORTED_EXTENSIONS } from '../../constants/analysis.constants.js';
 import { extractPython } from './extract.js';
+import type { ResolutionOptions } from '../../resolution/repository-program.js';
 import { resolvePython } from './resolve.js';
 
 let grammar: Promise<Language> | undefined;
@@ -19,7 +20,7 @@ async function load() {
 @Injectable()
 export class PythonParser implements CodeParser {
   readonly name = 'tree-sitter-python';
-  readonly version = '1.0.0';
+  readonly version = '1.1.0';
   readonly languages = ['PYTHON'] as const;
   readonly extensions = SUPPORTED_EXTENSIONS.PYTHON;
   async parse(file: SourceFileInput) {
@@ -41,7 +42,7 @@ export class PythonParser implements CodeParser {
       parser.delete();
     }
   }
-  resolve(batch: ParserBatch) {
-    resolvePython(batch.results);
+  resolve(batch: ParserBatch, options: ResolutionOptions = {}) {
+    resolvePython(batch.results, options.pythonPackages);
   }
 }

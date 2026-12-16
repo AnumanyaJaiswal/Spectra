@@ -187,8 +187,8 @@ export function extractPython(
       }
     } else if (n.type === 'assignment') {
       const left = field(n, 'left');
-      if (left?.type === 'identifier')
-        declaration(
+      if (left?.type === 'identifier') {
+        const variable = declaration(
           n,
           owner,
           left.text,
@@ -198,6 +198,10 @@ export function extractPython(
               ? 'PROPERTY'
               : 'VARIABLE',
         );
+        const rhs = field(n, 'right');
+        if (rhs?.type === 'call')
+          variable.metadata = { factory: text(rhs, 'function') };
+      }
     } else if (
       n.type === 'import_statement' ||
       n.type === 'import_from_statement'
@@ -228,7 +232,15 @@ export function extractPython(
           range: range(n),
           isOptional: false,
         });
-        edge(owner, 'CALLS', name, n);
+        const call = edge(owner, 'CALLS', name, n);
+        const list = n.parent;
+        if (
+          list &&
+          ['list', 'tuple'].includes(list.type) &&
+          list.parent?.type === 'assignment' &&
+          text(list.parent, 'left') === 'urlpatterns'
+        )
+          call.metadata = { urlPattern: true };
       }
     }
     const body = inner === owner ? null : field(n, 'body');

@@ -1,3 +1,4 @@
+import { captureChain } from './chain.js';
 import { randomUUID } from 'node:crypto';
 import type { Node } from 'web-tree-sitter';
 import type { CodeParser } from '../../types/parser.interface.js';
@@ -134,6 +135,32 @@ export function extractJvm(
           range: range(a),
         };
       });
+    // Kotlin can split a leading annotation chain into a sibling expression.
+    if (
+      lang === 'KOTLIN' &&
+      k === 'CLASS' &&
+      n.previousNamedSibling?.type === 'prefix_expression'
+    ) {
+      let expr: Node | undefined = n.previousNamedSibling;
+      const recovered: typeof dec = [];
+      while (expr?.type === 'prefix_expression' && recovered.length < 32) {
+        const annotation = child(expr, 'annotation');
+        if (!annotation) break;
+        const arg = child(expr, 'parenthesized_expression');
+        const ctor = child(annotation, 'constructor_invocation');
+        const label = child(ctor ?? annotation, 'user_type')?.text;
+        if (label)
+          recovered.push({
+            name: label,
+            arguments: kids(arg ?? child(ctor, 'value_arguments')).map(
+              (a) => a.text,
+            ),
+            range: range(annotation),
+          });
+        expr = child(expr, 'prefix_expression');
+      }
+      dec.unshift(...recovered);
+    }
     const type =
       (container && field(container, 'type')) ||
       (n.type === 'class_parameter' &&
@@ -145,13 +172,16 @@ export function extractJvm(
           t.startIndex >=
             (child(n, 'function_value_parameters')?.endIndex ?? Infinity),
       );
-    const initial = field(n, 'value') ?? child(n, 'call_expression');
+    const initial =
+      field(n, 'value') ?? child(n, 'call_expression', 'string_literal');
     const inferred =
-      initial?.type === 'object_creation_expression'
-        ? field(initial, 'type')?.text
-        : initial?.type === 'call_expression'
-          ? initial.firstNamedChild?.text
-          : undefined;
+      initial?.type === 'string_literal'
+        ? 'String'
+        : initial?.type === 'object_creation_expression'
+          ? field(initial, 'type')?.text
+          : initial?.type === 'call_expression'
+            ? initial.firstNamedChild?.text
+            : undefined;
     const s: Sym = {
       id: randomUUID(),
       fileId: file.fileId,
@@ -174,7 +204,11 @@ export function extractJvm(
         owner === root &&
         !/\bprivate\b/.test(flags) &&
         (lang === 'KOTLIN' || /\bpublic\b/.test(flags)),
-      metadata: { syntax: n.type, inferredType: inferred ?? null },
+      metadata: {
+        syntax: n.type,
+        private: /\bprivate\b/.test(flags),
+        inferredType: inferred ?? null,
+      },
     };
     r.symbols.push(s);
     edge(owner, 'CONTAINS', name, n, s);
@@ -305,12 +339,14 @@ export function extractJvm(
           range: range(n),
           isOptional: name.includes('?.'),
         });
-        edge(
+        const call = edge(
           owner,
           n.type === 'object_creation_expression' ? 'INSTANTIATES' : 'CALLS',
           name,
           n,
-        ).metadata = { arity: args.length };
+        );
+        call.metadata = { arity: args.length };
+        captureChain(call, n);
       }
     }
     for (const c of kids(n).reverse())

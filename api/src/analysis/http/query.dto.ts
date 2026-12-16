@@ -12,7 +12,11 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { RelationshipKind, SymbolKind } from '../../generated/prisma/enums.js';
+import {
+  ResolutionStatus,
+  RelationshipKind,
+  SymbolKind,
+} from '../../generated/prisma/enums.js';
 import type { View } from '../graph/build-graph.js';
 
 class PageQuery {
@@ -25,6 +29,9 @@ export class SymbolQuery extends PageQuery {
   @IsOptional() @IsString() @MaxLength(100) q?: string;
 }
 export class EdgeQuery extends PageQuery {
+  @IsOptional() @IsEnum(ResolutionStatus) resolution?: ResolutionStatus;
+  @IsOptional() @IsIn(['application', 'testing', 'configuration']) jvmRole?:
+    'application' | 'testing' | 'configuration';
   @IsOptional() @IsEnum(RelationshipKind) kind?: RelationshipKind;
   @IsOptional() @IsUUID() sourceId?: string;
   @IsOptional() @IsUUID() targetId?: string;

@@ -1,3 +1,4 @@
+import { workerDiagnostic } from '../persistence/failure.js';
 // Import ke baad pending snapshots ko ek-ek karke process karta hai.
 
 import {
@@ -55,8 +56,11 @@ export class AnalysisQueue implements OnApplicationBootstrap, OnModuleDestroy {
     }
     clearTimeout(this.timer);
     this.task = this.drain()
-      .catch(() => {
-        this.log.error('Analysis queue unavailable. Retrying in 30 seconds.');
+      .catch((error: unknown) => {
+        this.log.error(
+          'Analysis queue unavailable. Retrying in 30 seconds. ' +
+            workerDiagnostic(error),
+        );
         this.schedule(30000);
       })
       .finally(() => {
@@ -105,7 +109,12 @@ export class AnalysisQueue implements OnApplicationBootstrap, OnModuleDestroy {
         await this.engine.run(job.repositoryId, job.id, {}, false, 'worker');
       } catch (error) {
         if (error instanceof ConflictException) continue;
-        this.log.error('Analysis failed for snapshot ' + job.id);
+        this.log.error(
+          'Analysis failed for snapshot ' +
+            job.id +
+            ' ' +
+            workerDiagnostic(error),
+        );
         const row = await this.db.repositoryAnalysis.findUnique({
           where: { id: job.id },
           select: { staticAnalysisStatus: true },

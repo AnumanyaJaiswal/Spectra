@@ -1,3 +1,4 @@
+import { AnalysisReader } from '../http/analysis-reader.js';
 import { JvmParser } from '../parsers/jvm/jvm.parser.js';
 import { PythonParser } from '../parsers/python/python.parser.js';
 import { readRoutes } from '../routes/read-routes.js';
@@ -368,24 +369,40 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
     async () => {
       const id = await snapshot();
       const a = randomUUID(),
-        b = randomUUID();
+        b = randomUUID(),
+        c = randomUUID();
       try {
         await db.blobCache.createMany({
           data: [
             {
               sha: a,
-              content: 'from helper import add\ndef run(): return add(1,2)',
+              content:
+                'from helper import add\nfrom flask import Flask\napp=Flask(__name__)\n@app.get("/sum")\ndef run(): return add(1,2)',
             },
+            { sha: c, content: 'Flask==3.0.0' },
             { sha: b, content: 'def add(x,y): return x+y' },
           ],
         });
         await db.repositoryFile.createMany({
           data: [
+            { analysisId: id, path: 'requirements.txt', sha: c },
             { analysisId: id, path: 'main.py', sha: a },
             { analysisId: id, path: 'helper.py', sha: b },
           ],
         });
         expect((await service.run(repositoryId, id)).status).toBe('COMPLETED');
+        expect((await readRoutes(db, repositoryId, id)).routes).toContainEqual(
+          expect.objectContaining({ path: '/sum', framework: 'Flask' }),
+        );
+        expect(
+          await db.codeRelationship.count({
+            where: {
+              analysisId: id,
+              targetName: 'Flask',
+              resolution: 'EXTERNAL',
+            },
+          }),
+        ).toBeGreaterThan(0);
         const edge = await db.codeRelationship.findFirstOrThrow({
           where: {
             analysisId: id,
@@ -397,7 +414,7 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
         expect(edge.target?.qualifiedName).toBe('helper.py.add');
         expect((await service.run(repositoryId, id)).cached).toBe(true);
       } finally {
-        await db.blobCache.deleteMany({ where: { sha: { in: [a, b] } } });
+        await db.blobCache.deleteMany({ where: { sha: { in: [a, b, c] } } });
       }
     },
   );
@@ -458,6 +475,128 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
         expect((await service.run(repositoryId, id)).cached).toBe(true);
       } finally {
         await db.blobCache.deleteMany({ where: { sha: { in: [a, b] } } });
+      }
+    },
+  );
+  it(
+    'stores Spring routes, direct calls, manifest evidence and file edges',
+    dbTest,
+    async () => {
+      const rows = [
+        {
+          path: 'build.gradle',
+          content:
+            "implementation 'org.springframework.boot:spring-boot-starter-web'",
+        },
+        {
+          path: 'Books.java',
+          content:
+            'import org.springframework.web.bind.annotation.*; @RestController @RequestMapping("/books") class Books { @GetMapping("/{id}") int read(){return Query.find();} }',
+        },
+        {
+          path: 'Query.java',
+          content: 'class Query { static int find(){return 1;} }',
+        },
+      ].map((x) => ({ ...x, sha: randomUUID() }));
+      try {
+        await db.blobCache.createMany({
+          data: rows.map(({ sha, content }) => ({ sha, content })),
+        });
+        const { id } = await db.repositoryAnalysis.create({
+          data: {
+            repositoryId,
+            commitSha: randomUUID(),
+            files: { create: rows.map(({ path, sha }) => ({ path, sha })) },
+          },
+        });
+        expect(await service.run(repositoryId, id)).toMatchObject({
+          status: 'COMPLETED',
+          summary: {
+            routes: 1,
+            jvmModules: 1,
+            jvmDependencies: 1,
+            external: 1,
+          },
+        });
+        const report = await readRoutes(db, repositoryId, id);
+        expect(report.routes[0]).toMatchObject({
+          method: 'GET',
+          path: '/books/{id}',
+          framework: 'Spring Boot',
+        });
+        expect(
+          report.callsByHandler[report.routes[0].handlerId!][0].target
+            ?.qualifiedName,
+        ).toBe('Query.java.Query.find');
+        expect(
+          (await new GraphService(db).getGraph(repositoryId, id, 'files'))
+            .edges,
+        ).toHaveLength(1);
+        expect((await service.run(repositoryId, id)).cached).toBe(true);
+      } finally {
+        await db.blobCache.deleteMany({
+          where: { sha: { in: rows.map((x) => x.sha) } },
+        });
+      }
+    },
+  );
+  it(
+    'returns JVM report groups and filters stored evidence by role and resolution',
+    dbTest,
+    async () => {
+      const rows = [
+        {
+          path: 'build.gradle.kts',
+          content:
+            'dependencies { testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test") }\n',
+        },
+        {
+          path: 'src/test/java/Example.java',
+          content: 'import org.junit.jupiter.api.Test; class Example {}',
+        },
+        {
+          path: 'src/main/java/App.java',
+          content: 'class App {void run(){unmapped();}}',
+        },
+      ].map((r) => ({ ...r, sha: randomUUID() }));
+      try {
+        await db.blobCache.createMany({
+          data: rows.map(({ sha, content }) => ({ sha, content })),
+        });
+        const { id } = await db.repositoryAnalysis.create({
+          data: {
+            repositoryId,
+            commitSha: randomUUID(),
+            files: { create: rows.map(({ path, sha }) => ({ path, sha })) },
+          },
+        });
+        const reader = new AnalysisReader(db, new GraphService(db));
+        expect(await service.run(repositoryId, id)).toMatchObject({
+          status: 'COMPLETED',
+          summary: {
+            jvm: {
+              application: { unresolved: 1 },
+              testing: { external: 1 },
+              configuration: { external: 2 },
+            },
+          },
+        });
+        const edges = await reader.edges(repositoryId, id, {
+          limit: 25,
+          jvmRole: 'testing',
+          resolution: 'EXTERNAL',
+        });
+        expect(edges.items).toHaveLength(1);
+        expect(edges.items[0]).toMatchObject({
+          targetName: 'org.junit.jupiter.api.Test',
+          jvmRule: 'JUNIT_TEST_DEPENDENCY',
+          jvmRole: 'testing',
+        });
+        expect((await service.run(repositoryId, id)).cached).toBe(true);
+      } finally {
+        await db.blobCache.deleteMany({
+          where: { sha: { in: rows.map((r) => r.sha) } },
+        });
       }
     },
   );
