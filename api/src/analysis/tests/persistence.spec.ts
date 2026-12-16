@@ -11,6 +11,9 @@ import { ParserRegistryService } from '../parsers/parser-registry.service.js';
 import { TypeScriptParser } from '../parsers/typescript.parser.js';
 import { SnapshotAnalysisService } from '../persistence/snapshot-analysis.service.js';
 
+// Allow for several remote SQL transactions per integration test.
+const dbTest = { timeout: 120_000 };
+const hookTimeout = 60_000;
 const url = process.env.TEST_DATABASE_URL;
 describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
   const repositoryId = randomUUID();
@@ -44,7 +47,7 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
     await db.blobCache.createMany({
       data: shas.map((sha, i) => ({ sha, content: sources[i] })),
     });
-  });
+  }, hookTimeout);
   afterAll(async () => {
     try {
       await db.repository.deleteMany({ where: { id: repositoryId } });
@@ -52,7 +55,7 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
     } finally {
       await db.$disconnect();
     }
-  });
+  }, hookTimeout);
   async function snapshot(broken = false) {
     const row = await db.repositoryAnalysis.create({
       data: {
@@ -71,186 +74,214 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
     });
     return row.id;
   }
-  it('saves real cross-file links, reuses cache and rebuilds without duplicates', async () => {
-    const id = await snapshot();
-    const first = await service.run(repositoryId, id);
-    expect(first).toMatchObject({
-      cached: false,
-      status: 'COMPLETED',
-      summary: { parsed: 2, unsupported: 1 },
-    });
-    const edge = await db.codeRelationship.findFirstOrThrow({
-      where: { analysisId: id, kind: 'CALLS' },
-      include: { source: true, target: true },
-    });
-    expect(edge.source.name).toBe('run');
-    expect(edge.target?.qualifiedName).toBe('math.ts.add');
-    const file = await db.repositoryFile.findFirstOrThrow({
-      where: { analysisId: id, path: 'main.ts' },
-    });
-    expect(file.astFacts).toMatchObject({ language: 'TYPESCRIPT' });
-    const read = vi.spyOn(repos, 'getFile');
-    try {
-      expect((await service.run(repositoryId, id)).cached).toBe(true);
-      expect(read).not.toHaveBeenCalled();
-    } finally {
-      read.mockRestore();
-    }
-    const before = await db.codeSymbol.count({ where: { analysisId: id } });
-    expect((await service.run(repositoryId, id, {}, true)).cached).toBe(false);
-    expect(await db.codeSymbol.count({ where: { analysisId: id } })).toBe(
-      before,
-    );
-    expect(
-      (await service.run(repositoryId, id, { externalPackages: ['react'] }))
-        .cached,
-    ).toBe(false);
-  });
-  it('rolls back bad foreign keys, marks failure and retries', async () => {
-    const id = await snapshot();
-    await service.run(repositoryId, id);
-    const old = await db.codeSymbol.findFirstOrThrow({
-      where: { analysisId: id },
-    });
-    const original = analyzer.analyzeRepository.bind(analyzer);
-    const spy = vi
-      .spyOn(analyzer, 'analyzeRepository')
-      .mockImplementationOnce(async (files) => {
-        const result = await original(files);
-        result.parsed[0].relationships[0].sourceId = randomUUID();
-        return result;
+  it(
+    'saves real cross-file links, reuses cache and rebuilds without duplicates',
+    dbTest,
+    async () => {
+      const id = await snapshot();
+      const first = await service.run(repositoryId, id);
+      expect(first).toMatchObject({
+        cached: false,
+        status: 'COMPLETED',
+        summary: { parsed: 2, unsupported: 1 },
       });
-    try {
-      await expect(
-        service.run(repositoryId, id, {}, true),
-      ).rejects.toMatchObject({ code: 'P2003' });
-    } finally {
-      spy.mockRestore();
-    }
-    expect(
-      await db.codeSymbol.findUnique({ where: { id: old.id } }),
-    ).toBeTruthy();
-    expect(
-      (await db.repositoryAnalysis.findUniqueOrThrow({ where: { id } }))
-        .staticAnalysisStatus,
-    ).toBe('FAILED');
-    expect((await service.run(repositoryId, id)).status).toBe('COMPLETED');
-  });
-  it('does not cache syntax errors as a complete graph', async () => {
+      const edge = await db.codeRelationship.findFirstOrThrow({
+        where: { analysisId: id, kind: 'CALLS' },
+        include: { source: true, target: true },
+      });
+      expect(edge.source.name).toBe('run');
+      expect(edge.target?.qualifiedName).toBe('math.ts.add');
+      const file = await db.repositoryFile.findFirstOrThrow({
+        where: { analysisId: id, path: 'main.ts' },
+      });
+      expect(file.astFacts).toMatchObject({ language: 'TYPESCRIPT' });
+      const read = vi.spyOn(repos, 'getFile');
+      try {
+        expect((await service.run(repositoryId, id)).cached).toBe(true);
+        expect(read).not.toHaveBeenCalled();
+      } finally {
+        read.mockRestore();
+      }
+      const before = await db.codeSymbol.count({ where: { analysisId: id } });
+      expect((await service.run(repositoryId, id, {}, true)).cached).toBe(
+        false,
+      );
+      expect(await db.codeSymbol.count({ where: { analysisId: id } })).toBe(
+        before,
+      );
+      expect(
+        (await service.run(repositoryId, id, { externalPackages: ['react'] }))
+          .cached,
+      ).toBe(false);
+    },
+  );
+  it(
+    'rolls back bad foreign keys, marks failure and retries',
+    dbTest,
+    async () => {
+      const id = await snapshot();
+      await service.run(repositoryId, id);
+      const old = await db.codeSymbol.findFirstOrThrow({
+        where: { analysisId: id },
+      });
+      const original = analyzer.analyzeRepository.bind(analyzer);
+      const spy = vi
+        .spyOn(analyzer, 'analyzeRepository')
+        .mockImplementationOnce(async (files) => {
+          const result = await original(files);
+          result.parsed[0].relationships[0].sourceId = randomUUID();
+          return result;
+        });
+      try {
+        await expect(
+          service.run(repositoryId, id, {}, true),
+        ).rejects.toMatchObject({ code: 'P2003' });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(
+        await db.codeSymbol.findUnique({ where: { id: old.id } }),
+      ).toBeTruthy();
+      expect(
+        (await db.repositoryAnalysis.findUniqueOrThrow({ where: { id } }))
+          .staticAnalysisStatus,
+      ).toBe('FAILED');
+      expect((await service.run(repositoryId, id)).status).toBe('COMPLETED');
+    },
+  );
+  it('does not cache syntax errors as a complete graph', dbTest, async () => {
     const id = await snapshot(true);
     expect((await service.run(repositoryId, id)).status).toBe('PARTIAL');
     expect((await service.run(repositoryId, id)).cached).toBe(false);
   });
-  it('rejects the wrong repository and concurrent runs, recovers expired claims', async () => {
-    const id = await snapshot();
-    await expect(service.run(randomUUID(), id)).rejects.toMatchObject({
-      status: 404,
-    });
-    await db.repositoryAnalysis.update({
-      where: { id },
-      data: {
-        staticAnalysisStatus: 'RUNNING',
-        staticAnalysisStartedAt: new Date(),
-      },
-    });
-    await expect(service.run(repositoryId, id)).rejects.toMatchObject({
-      status: 409,
-    });
-    await db.repositoryAnalysis.update({
-      where: { id },
-      data: { staticAnalysisStartedAt: new Date(0) },
-    });
-    expect((await service.run(repositoryId, id)).status).toBe('COMPLETED');
-  });
-  it('reads only the requested snapshot and rejects unavailable graphs', async () => {
-    const graph = new GraphService(db);
-    const id = await snapshot();
-    await expect(
-      graph.getGraph(repositoryId, id, 'calls'),
-    ).rejects.toMatchObject({ status: 409 });
-    await expect(
-      graph.getGraph(randomUUID(), id, 'calls'),
-    ).rejects.toMatchObject({ status: 404 });
-    await service.run(repositoryId, id);
-    const calls = await graph.getGraph(repositoryId, id, 'calls');
-    const names = new Map(calls.nodes.map((n) => [n.id, n.qualifiedName]));
-    expect(
-      calls.edges.map((e) => [names.get(e.source), names.get(e.target)]),
-    ).toEqual([['main.ts.run', 'math.ts.add']]);
-    const files = await graph.getGraph(repositoryId, id, 'files');
-    expect(files.edges).toMatchObject([{ kind: 'IMPORTS', count: 1 }]);
-    await db.repositoryAnalysis.update({
-      where: { id },
-      data: { staticAnalysisStatus: 'FAILED' },
-    });
-    await expect(
-      graph.getGraph(repositoryId, id, 'files'),
-    ).rejects.toMatchObject({ status: 409 });
-    const partial = await snapshot(true);
-    await service.run(repositoryId, partial);
-    expect(
-      (await graph.getGraph(repositoryId, partial, 'files'))
-        .staticAnalysisStatus,
-    ).toBe('PARTIAL');
-  });
-  it('loads packages on cache miss and reports assets separately after persistence', async () => {
-    const id = await snapshot();
-    const data = [
-      ['package.json', '{"dependencies":{"react":"^19"}}'],
-      [
-        'more.ts',
-        "import 'react'; import './style.css'; import './logo.png'; export default {a:1}",
-      ],
-    ];
-    for (const [path, content] of data) {
+  it(
+    'rejects the wrong repository and concurrent runs, recovers expired claims',
+    dbTest,
+    async () => {
+      const id = await snapshot();
+      await expect(service.run(randomUUID(), id)).rejects.toMatchObject({
+        status: 404,
+      });
+      await db.repositoryAnalysis.update({
+        where: { id },
+        data: {
+          staticAnalysisStatus: 'RUNNING',
+          staticAnalysisStartedAt: new Date(),
+        },
+      });
+      await expect(service.run(repositoryId, id)).rejects.toMatchObject({
+        status: 409,
+      });
+      await db.repositoryAnalysis.update({
+        where: { id },
+        data: { staticAnalysisStartedAt: new Date(0) },
+      });
+      expect((await service.run(repositoryId, id)).status).toBe('COMPLETED');
+    },
+  );
+  it(
+    'reads only the requested snapshot and rejects unavailable graphs',
+    dbTest,
+    async () => {
+      const graph = new GraphService(db);
+      const id = await snapshot();
+      await expect(
+        graph.getGraph(repositoryId, id, 'calls'),
+      ).rejects.toMatchObject({ status: 409 });
+      await expect(
+        graph.getGraph(randomUUID(), id, 'calls'),
+      ).rejects.toMatchObject({ status: 404 });
+      await service.run(repositoryId, id);
+      const calls = await graph.getGraph(repositoryId, id, 'calls');
+      const names = new Map(calls.nodes.map((n) => [n.id, n.qualifiedName]));
+      expect(
+        calls.edges.map((e) => [names.get(e.source), names.get(e.target)]),
+      ).toEqual([['main.ts.run', 'math.ts.add']]);
+      const files = await graph.getGraph(repositoryId, id, 'files');
+      expect(files.edges).toMatchObject([{ kind: 'IMPORTS', count: 1 }]);
+      await db.repositoryAnalysis.update({
+        where: { id },
+        data: { staticAnalysisStatus: 'FAILED' },
+      });
+      await expect(
+        graph.getGraph(repositoryId, id, 'files'),
+      ).rejects.toMatchObject({ status: 409 });
+      const partial = await snapshot(true);
+      await service.run(repositoryId, partial);
+      expect(
+        (await graph.getGraph(repositoryId, partial, 'files'))
+          .staticAnalysisStatus,
+      ).toBe('PARTIAL');
+    },
+  );
+  it(
+    'loads packages on cache miss and reports assets separately after persistence',
+    dbTest,
+    async () => {
+      const id = await snapshot();
+      const data = [
+        ['package.json', '{"dependencies":{"react":"^19"}}'],
+        [
+          'more.ts',
+          "import 'react'; import './style.css'; import './logo.png'; export default {a:1}",
+        ],
+      ];
+      for (const [path, content] of data) {
+        const sha = randomUUID();
+        shas.push(sha);
+        await db.blobCache.create({ data: { sha, content } });
+        await db.repositoryFile.create({ data: { analysisId: id, path, sha } });
+      }
+      expect(await service.run(repositoryId, id)).toMatchObject({
+        status: 'COMPLETED',
+        summary: { assets: 2, defaultValues: 1 },
+      });
+      const graph = await new GraphService(db).getGraph(
+        repositoryId,
+        id,
+        'files',
+      );
+      expect(graph.omittedInFullView).toEqual({
+        external: 1,
+        assets: 2,
+        missing: 0,
+        unresolved: 0,
+      });
+      expect(graph.edges).toHaveLength(1);
+      expect((await service.run(repositoryId, id)).cached).toBe(true);
+    },
+  );
+  it(
+    'persists route facts and joins direct calls without duplicating graph edges',
+    dbTest,
+    async () => {
+      const id = await snapshot();
       const sha = randomUUID();
       shas.push(sha);
-      await db.blobCache.create({ data: { sha, content } });
-      await db.repositoryFile.create({ data: { analysisId: id, path, sha } });
-    }
-    expect(await service.run(repositoryId, id)).toMatchObject({
-      status: 'COMPLETED',
-      summary: { assets: 2, defaultValues: 1 },
-    });
-    const graph = await new GraphService(db).getGraph(
-      repositoryId,
-      id,
-      'files',
-    );
-    expect(graph.omittedInFullView).toEqual({
-      external: 1,
-      assets: 2,
-      missing: 0,
-      unresolved: 0,
-    });
-    expect(graph.edges).toHaveLength(1);
-    expect((await service.run(repositoryId, id)).cached).toBe(true);
-  });
-  it('persists route facts and joins direct calls without duplicating graph edges', async () => {
-    const id = await snapshot();
-    const sha = randomUUID();
-    shas.push(sha);
-    await db.blobCache.create({
-      data: {
-        sha,
-        content:
-          "import {Controller,Get} from '@nestjs/common'; import {run} from './main'; @Controller('test') class C{@Get(':id') find(){return run()}}",
-      },
-    });
-    await db.repositoryFile.create({
-      data: { analysisId: id, path: 'c.ts', sha },
-    });
-    await expect(readRoutes(db, repositoryId, id)).rejects.toThrow();
-    expect(await service.run(repositoryId, id)).toMatchObject({
-      summary: { routes: 1 },
-    });
-    const result = await readRoutes(db, repositoryId, id);
-    expect(result.routes).toMatchObject([{ path: '/test/:id', file: 'c.ts' }]);
-    expect(
-      result.callsByHandler[result.routes[0].handlerId!][0].target
-        ?.qualifiedName,
-    ).toBe('main.ts.run');
-    await expect(readRoutes(db, randomUUID(), id)).rejects.toThrow();
-    expect((await service.run(repositoryId, id)).cached).toBe(true);
-  });
+      await db.blobCache.create({
+        data: {
+          sha,
+          content:
+            "import {Controller,Get} from '@nestjs/common'; import {run} from './main'; @Controller('test') class C{@Get(':id') find(){return run()}}",
+        },
+      });
+      await db.repositoryFile.create({
+        data: { analysisId: id, path: 'c.ts', sha },
+      });
+      await expect(readRoutes(db, repositoryId, id)).rejects.toThrow();
+      expect(await service.run(repositoryId, id)).toMatchObject({
+        summary: { routes: 1 },
+      });
+      const result = await readRoutes(db, repositoryId, id);
+      expect(result.routes).toMatchObject([
+        { path: '/test/:id', file: 'c.ts' },
+      ]);
+      expect(
+        result.callsByHandler[result.routes[0].handlerId!][0].target
+          ?.qualifiedName,
+      ).toBe('main.ts.run');
+      await expect(readRoutes(db, randomUUID(), id)).rejects.toThrow();
+      expect((await service.run(repositoryId, id)).cached).toBe(true);
+    },
+  );
 });

@@ -10,6 +10,7 @@ import { RepositoriesModule } from './repositories/repositories.module.js';
 import { ScannerModule } from './scanner/scanner.module.js';
 import { AnalysisModule } from './analysis/analysis.module.js';
 import { GraphModule } from './analysis/graph/graph.module.js';
+import { AnalysisHttpModule } from './analysis/http/analysis-http.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -31,6 +32,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AnalysisModule,
     PersistenceModule,
     GraphModule,
+    AnalysisHttpModule,
   ],
   controllers: [AppController],
   providers: [AppService],

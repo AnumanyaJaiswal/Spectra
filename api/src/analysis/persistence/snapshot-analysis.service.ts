@@ -19,7 +19,7 @@ import { discoverPackages } from '../resolution/import-policy.js';
 import { replaceGraph } from './graph-store.js';
 
 const version = STATIC_ANALYSIS_VERSION + '-graph.3';
-const leaseMs = 30 * 60 * 1000;
+export const leaseMs = 30 * 60 * 1000;
 
 @Injectable()
 export class SnapshotAnalysisService {
@@ -34,6 +34,7 @@ export class SnapshotAnalysisService {
     analysisId: string,
     options: Omit<ResolutionOptions, 'packageScopes'> = {},
     force = false,
+    mode: 'direct' | 'enqueue' | 'worker' = 'direct',
   ) {
     const runId = randomUUID();
     const where = { id: analysisId, repositoryId };
@@ -44,12 +45,33 @@ export class SnapshotAnalysisService {
         const row = await tx.repositoryAnalysis.findFirst({ where });
         if (!row) throw new NotFoundException('Snapshot not found');
         const now = new Date();
+        const previous = row.staticAnalysisSummary;
+        const managed =
+          previous &&
+          typeof previous === 'object' &&
+          !Array.isArray(previous) &&
+          previous.httpJob === true;
+        if (
+          mode === 'worker' &&
+          (!managed ||
+            !['PENDING', 'RUNNING'].includes(row.staticAnalysisStatus))
+        )
+          throw new ConflictException('Job already handled');
+        if (
+          mode === 'enqueue' &&
+          managed &&
+          row.staticAnalysisStatus === 'PENDING'
+        )
+          return { hit: false as const, waiting: 'PENDING' as const };
         if (
           row.staticAnalysisStatus === 'RUNNING' &&
           row.staticAnalysisStartedAt &&
           now.getTime() - row.staticAnalysisStartedAt.getTime() < leaseMs
-        )
+        ) {
+          if (mode === 'enqueue')
+            return { hit: false as const, waiting: 'RUNNING' as const };
           throw new ConflictException('Analysis already running');
+        }
         const rows = await tx.repositoryFile.findMany({
           where: { analysisId, type: 'blob' },
           select: {
@@ -90,6 +112,21 @@ export class SnapshotAnalysisService {
           });
           return { hit: true as const, summary };
         }
+        if (mode === 'enqueue') {
+          await tx.repositoryAnalysis.update({
+            where,
+            data: {
+              staticAnalysisStatus: 'PENDING',
+              staticAnalysisVersion: version,
+              staticAnalysisSummary: { httpJob: true },
+              staticAnalysisStartedAt: null,
+              staticAnalysisCompletedAt: null,
+              staticAnalysisError: null,
+              lastAccessedAt: now,
+            },
+          });
+          return { hit: false as const, waiting: 'PENDING' as const };
+        }
         await tx.repositoryAnalysis.update({
           where,
           data: {
@@ -98,7 +135,11 @@ export class SnapshotAnalysisService {
             staticAnalysisCompletedAt: null,
             staticAnalysisError: null,
             staticAnalysisVersion: version,
-            staticAnalysisSummary: { runId, cacheKey },
+            staticAnalysisSummary: {
+              runId,
+              cacheKey,
+              httpJob: mode === 'worker',
+            },
             lastAccessedAt: now,
           },
         });
@@ -112,6 +153,13 @@ export class SnapshotAnalysisService {
         cached: true,
         status: 'COMPLETED' as const,
         summary: claim.summary,
+      };
+    if (claim.waiting)
+      return {
+        analysisId,
+        cached: false,
+        status: claim.waiting,
+        summary: null,
       };
     const owned = {
       ...where,

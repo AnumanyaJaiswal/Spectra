@@ -1,21 +1,23 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Param,
-  Post,
-  Query,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { AnalysisQueue } from '../analysis/http/analysis-queue.js';
 import { ImportRepositoryDto } from './dto/import-repository.dto.js';
 import { RepositoriesService } from './repositories.service.js';
 
 @Controller('repositories')
 export class RepositoriesController {
-  constructor(private readonly repositories: RepositoriesService) {}
+  constructor(
+    private readonly repositories: RepositoriesService,
+    private readonly queue: AnalysisQueue,
+  ) {}
 
   @Post('import')
-  importRepository(@Body() body: ImportRepositoryDto) {
-    return this.repositories.importRepository(body.url);
+  async importRepository(@Body() body: ImportRepositoryDto) {
+    const saved = await this.repositories.importRepository(body.url);
+    const analysis = await this.queue.request(
+      saved.repositoryId,
+      saved.analysisId,
+    );
+    return { ...saved, analysis };
   }
 
   @Get(':id')
