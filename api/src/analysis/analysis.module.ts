@@ -1,40 +1,26 @@
 import { Module } from '@nestjs/common';
-
 import { AnalysisService } from './analysis.service.js';
+import { ParserRegistryService } from './parsers/parser-registry.service.js';
+import { TypeScriptParser } from './parsers/typescript.parser.js';
+import type { CodeParser } from './types/parser.interface.js';
 
-import {
-  ParserRegistryService,
-} from './parsers/parser-registry.service.js';
-
-import {
-  TypeScriptParser,
-} from './parsers/typescript.parser.js';
+// Add a parser here only when its implementation and tests are ready.
+const parsers = [TypeScriptParser];
 
 @Module({
   providers: [
-    TypeScriptParser,
-
+    ...parsers,
     {
       provide: ParserRegistryService,
-
-      inject: [TypeScriptParser],
-
-      useFactory: (
-        typeScriptParser: TypeScriptParser,
-      ): ParserRegistryService => {
+      inject: parsers,
+      useFactory: (...instances: CodeParser[]) => {
         const registry = new ParserRegistryService();
-
-        registry.register(typeScriptParser);
-
+        for (const parser of instances) registry.register(parser);
         return registry;
       },
     },
-
     AnalysisService,
   ],
-
-  exports: [
-    AnalysisService,
-  ],
+  exports: [AnalysisService],
 })
 export class AnalysisModule {}
