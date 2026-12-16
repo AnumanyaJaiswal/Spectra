@@ -2,7 +2,8 @@ import {
   repositoryPath,
   type ResolutionOptions,
 } from './resolution/repository-program.js';
-import { resolveRepository } from './resolution/resolve.js';
+import type { CodeParser, ParserBatch } from './types/parser.interface.js';
+import { validateFileResult } from './parsers/file-result.js';
 // AnalysisService ka kaam hai:
 // 1. getCapabilities() — Kaun-kaun se parsers aur extensions supported hain, batana.
 // 2. supportsFile() — Check karna ki given file ke liye parser available hai ya nahi.
@@ -15,7 +16,7 @@ import { resolveRepository } from './resolution/resolve.js';
 // 4. analyzeRepository() —
 //    - File list ko validate karna (duplicate paths, IDs, total size).
 //    - Har file ke liye analyzeFile() call karna.
-//    - Parsed results aur original source strings ko resolveRepository() ko dena.
+//    - Har parser ko uski files ka batch dena.
 //    - Final parsed aur skipped results return karna.
 
 import { Injectable } from '@nestjs/common';
@@ -82,6 +83,7 @@ export class AnalysisService {
     }
 
     const result = await parser.parse(file);
+    validateFileResult(parser, file, result);
 
     return {
       status: 'PARSED',
@@ -99,7 +101,7 @@ export class AnalysisService {
       ids = new Set<string>();
     let bytes = 0;
     const parsed: FileAnalysisResult[] = [];
-    const inputs: SourceFileInput[] = [];
+    const batches = new Map<CodeParser, ParserBatch>();
     const skipped: {
       path: string;
       fileId: string;
@@ -122,10 +124,21 @@ export class AnalysisService {
         skipped.push({ path, fileId: file.fileId, reason: output.reason });
         continue;
       }
-      inputs.push(input);
+      const parser = this.parserRegistry.getParser(path);
+      if (!parser) throw new Error('Parser unavailable: ' + path);
+      if (parser.resolve) {
+        const batch: ParserBatch = batches.get(parser) ?? {
+          inputs: [],
+          results: [],
+        };
+        batch.inputs.push(input);
+        batch.results.push(output.result);
+        batches.set(parser, batch);
+      }
       parsed.push(output.result);
     }
-    if (parsed.length) resolveRepository(inputs, parsed, options);
+    for (const [parser, batch] of batches)
+      await parser.resolve?.(batch, options);
     return { parsed, skipped };
   }
 }

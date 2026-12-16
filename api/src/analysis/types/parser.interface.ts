@@ -6,6 +6,13 @@ import type {
   SourceFileInput,
 } from './analysis.types.js';
 
+import type { ResolutionOptions } from '../resolution/repository-program.js';
+
+export interface ParserBatch {
+  inputs: SourceFileInput[];
+  results: FileAnalysisResult[];
+}
+
 export interface CodeParser {
   readonly name: string;
 
@@ -15,7 +22,11 @@ export interface CodeParser {
 
   readonly extensions: readonly string[];
 
-  parse(
-    file: SourceFileInput,
-  ): Promise<FileAnalysisResult>;
+  // Enrich this parser's results in place after all files have been parsed.
+  resolve?(
+    batch: ParserBatch,
+    options: ResolutionOptions,
+  ): void | Promise<void>;
+
+  parse(file: SourceFileInput): Promise<FileAnalysisResult>;
 }

@@ -22,6 +22,7 @@ export const SUPPORTED_EXTENSIONS = {
   PYTHON: ['.py'],
 
   JAVA: ['.java'],
+  KOTLIN: ['.kt', '.kts'],
 
   CPP: ['.cpp', '.cc', '.cxx', '.hpp', '.hxx', '.hh'],
 

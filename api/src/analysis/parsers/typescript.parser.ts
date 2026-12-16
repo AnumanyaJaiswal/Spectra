@@ -3,7 +3,10 @@ import { extract } from '../extractors/extract.js';
 
 import { Injectable } from '@nestjs/common';
 
-import { randomUUID } from 'node:crypto';
+import { createFileResult } from './file-result.js';
+import { resolveRepository } from '../resolution/resolve.js';
+import type { ResolutionOptions } from '../resolution/repository-program.js';
+import type { ParserBatch } from '../types/parser.interface.js';
 
 import * as ts from 'typescript';
 
@@ -11,7 +14,6 @@ import { SUPPORTED_EXTENSIONS } from '../constants/analysis.constants.js';
 
 import type {
   AnalysisDiagnostic,
-  ExtractedSymbol,
   FileAnalysisResult,
   SourceFileInput,
 } from '../types/analysis.types.js';
@@ -46,33 +48,13 @@ export class TypeScriptParser implements CodeParser {
 
     const language = getTypeScriptLanguage(file.path);
 
-    const fileSymbol = this.createFileSymbol(file, sourceFile);
-
-    const result: FileAnalysisResult = {
-      fileId: file.fileId,
-
-      analysisId: file.analysisId,
-
-      path: file.path,
-
+    const { root: fileSymbol, result } = createFileResult(
+      this,
+      file,
       language,
-
-      parser: this.name,
-
-      parserVersion: this.version,
-
-      symbols: [fileSymbol],
-
-      imports: [],
-
-      exports: [],
-
-      calls: [],
-
-      relationships: [],
-
-      diagnostics: this.extractDiagnostics(sourceFile),
-    };
+      getFileRange(sourceFile),
+    );
+    result.diagnostics = this.extractDiagnostics(sourceFile);
 
     const nodeCount = extract(sourceFile, result, fileSymbol);
 
@@ -87,39 +69,8 @@ export class TypeScriptParser implements CodeParser {
     return result;
   }
 
-  private createFileSymbol(
-    file: SourceFileInput,
-    sourceFile: ts.SourceFile,
-  ): ExtractedSymbol {
-    const fileName = file.path.split('/').at(-1) ?? file.path;
-
-    return {
-      id: randomUUID(),
-
-      fileId: file.fileId,
-
-      parentId: null,
-
-      name: fileName,
-
-      qualifiedName: file.path,
-
-      kind: 'FILE',
-
-      range: getFileRange(sourceFile),
-
-      parameters: [],
-
-      returnType: null,
-
-      isExported: false,
-
-      isAsync: false,
-
-      isStatic: false,
-
-      decorators: [],
-    };
+  resolve(batch: ParserBatch, options: ResolutionOptions) {
+    resolveRepository(batch.inputs, batch.results, options);
   }
 
   private extractDiagnostics(sourceFile: ts.SourceFile): AnalysisDiagnostic[] {
