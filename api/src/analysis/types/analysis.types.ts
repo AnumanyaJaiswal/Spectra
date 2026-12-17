@@ -172,7 +172,14 @@ export interface FileAnalysisResult {
 }
 export interface RouteFact {
   framework:
-    'NestJS' | 'Express' | 'Spring Boot' | 'Flask' | 'Django' | 'FastAPI';
+    | 'NestJS'
+    | 'Express'
+    | 'Spring Boot'
+    | 'Flask'
+    | 'Django'
+    | 'FastAPI'
+    | 'Gin'
+    | 'Echo';
   method: string;
   path: string | null;
   scope: 'CONTROLLER' | 'APP' | 'ROUTER' | 'DYNAMIC';

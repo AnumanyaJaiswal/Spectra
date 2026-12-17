@@ -1,3 +1,4 @@
+import { GoParser } from '../parsers/go/go.parser.js';
 import { NativeParser } from '../parsers/native/native.parser.js';
 import { AnalysisReader } from '../http/analysis-reader.js';
 import { JvmParser } from '../parsers/jvm/jvm.parser.js';
@@ -40,6 +41,7 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
     registry.register(new PythonParser());
     registry.register(new JvmParser());
     registry.register(new NativeParser());
+    registry.register(new GoParser());
     analyzer = new AnalysisService(registry);
     service = new SnapshotAnalysisService(db, repos, analyzer);
     await db.repository.create({
@@ -643,6 +645,65 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
           graph.nodes.find((n) => n.id === graph.edges[0].target)
             ?.qualifiedName,
         ).toBe('sum.c.sum');
+        expect((await service.run(repositoryId, id)).cached).toBe(true);
+      } finally {
+        await db.blobCache.deleteMany({
+          where: { sha: { in: rows.map((r) => r.sha) } },
+        });
+      }
+    },
+  );
+  it(
+    'persists Go modules, Gin routes and cross-package handler calls',
+    dbTest,
+    async () => {
+      const rows = [
+        {
+          path: 'go.mod',
+          content:
+            'module example.org/demo\nrequire github.com/gin-gonic/gin v1.9.1\n',
+        },
+        {
+          path: 'main.go',
+          content:
+            'package main\nimport ("github.com/gin-gonic/gin";"example.org/demo/api")\nfunc main(){r:=gin.New();r.GET("/items",api.List)}\n',
+        },
+        {
+          path: 'api/list.go',
+          content: 'package api\nfunc List(){load()}\nfunc load(){}\n',
+        },
+      ].map((row) => ({ ...row, sha: randomUUID() }));
+      try {
+        await db.blobCache.createMany({
+          data: rows.map(({ sha, content }) => ({ sha, content })),
+        });
+        const { id } = await db.repositoryAnalysis.create({
+          data: {
+            repositoryId,
+            commitSha: randomUUID(),
+            files: { create: rows.map(({ path, sha }) => ({ path, sha })) },
+          },
+        });
+        expect(await service.run(repositoryId, id)).toMatchObject({
+          status: 'COMPLETED',
+          summary: { parsed: 2, goModules: 1, goDependencies: 1, routes: 1 },
+        });
+        const report = await readRoutes(db, repositoryId, id);
+        expect(report.routes[0]).toMatchObject({
+          path: '/items',
+          handlerId: expect.any(String),
+          framework: 'Gin',
+        });
+        expect(
+          await db.codeRelationship.count({
+            where: {
+              analysisId: id,
+              kind: 'CALLS',
+              targetName: 'load',
+              resolution: 'RESOLVED',
+            },
+          }),
+        ).toBe(1);
         expect((await service.run(repositoryId, id)).cached).toBe(true);
       } finally {
         await db.blobCache.deleteMany({

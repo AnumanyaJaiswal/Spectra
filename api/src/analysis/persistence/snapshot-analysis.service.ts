@@ -1,3 +1,4 @@
+import { loadGoModules, type GoModules } from '../parsers/go/modules.js';
 import { loadPythonPackages } from '../parsers/python/packages.js';
 import { jvmReport } from '../parsers/jvm/report.js';
 import { loadJvmModules } from '../parsers/jvm/modules.js';
@@ -39,7 +40,7 @@ export class SnapshotAnalysisService {
     analysisId: string,
     options: Omit<
       ResolutionOptions,
-      'pythonPackages' | 'packageScopes' | 'jvmModules'
+      'goModules' | 'pythonPackages' | 'packageScopes' | 'jvmModules'
     > = {},
     force = false,
     mode: 'direct' | 'enqueue' | 'worker' = 'direct',
@@ -212,6 +213,17 @@ export class SnapshotAnalysisService {
           )
         : { modules: new Map<string, Set<string>>(), warnings: [] };
       warnings.push(...jvm.warnings);
+      const go = rows.some((r) => /\.go$/i.test(r.path))
+        ? await loadGoModules(rows, (batch) =>
+            this.repos.readAnalysisBatch(
+              repositoryId,
+              analysisId,
+              batch,
+              limits.FILE_CONCURRENCY,
+            ),
+          )
+        : { modules: new Map() as GoModules, warnings: [] };
+      warnings.push(...go.warnings);
       const python = rows.some((r) => /\.py$/i.test(r.path))
         ? await loadPythonPackages(rows, (batch) =>
             this.repos.readAnalysisBatch(
@@ -296,6 +308,7 @@ export class SnapshotAnalysisService {
         {
           ...options,
           packageScopes: scopes,
+          goModules: go.modules,
           pythonPackages: python.modules,
           jvmModules: jvm.modules,
         },
@@ -329,6 +342,10 @@ export class SnapshotAnalysisService {
             parsed: parsed.length,
             routes: parsed.reduce((n, f) => n + (f.routes?.length ?? 0), 0),
             manifestWarnings: warnings,
+            goModules: go.modules.size,
+            goDependencies: new Set(
+              [...go.modules.values()].flatMap((m) => [...m.requires]),
+            ).size,
             pythonDependencies: new Set(
               [...python.modules.values()].flatMap((v) => [...v]),
             ).size,

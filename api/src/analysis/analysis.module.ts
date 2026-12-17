@@ -1,3 +1,4 @@
+import { GoParser } from './parsers/go/go.parser.js';
 import { NativeParser } from './parsers/native/native.parser.js';
 import { JvmParser } from './parsers/jvm/jvm.parser.js';
 import { PythonParser } from './parsers/python/python.parser.js';
@@ -8,7 +9,13 @@ import { TypeScriptParser } from './parsers/typescript.parser.js';
 import type { CodeParser } from './types/parser.interface.js';
 
 // Add a parser here only when its implementation and tests are ready.
-const parsers = [TypeScriptParser, PythonParser, JvmParser, NativeParser];
+const parsers = [
+  TypeScriptParser,
+  PythonParser,
+  JvmParser,
+  NativeParser,
+  GoParser,
+];
 
 @Module({
   providers: [
