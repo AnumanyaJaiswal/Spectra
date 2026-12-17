@@ -7,6 +7,7 @@ import type { SourceFileInput } from '../types/analysis.types.js';
 import { getScriptConfiguration } from '../utils/typescript-ast.util.js';
 
 export interface ResolutionOptions {
+  crates?: import('../parsers/rust/cargo.js').Crates;
   goModules?: import('../parsers/go/modules.js').GoModules;
   pythonPackages?: Map<string, Set<string>>;
   jvmModules?: Map<string, Set<string>>;

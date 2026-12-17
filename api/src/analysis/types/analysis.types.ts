@@ -179,7 +179,9 @@ export interface RouteFact {
     | 'Django'
     | 'FastAPI'
     | 'Gin'
-    | 'Echo';
+    | 'Echo'
+    | 'Axum'
+    | 'Rocket';
   method: string;
   path: string | null;
   scope: 'CONTROLLER' | 'APP' | 'ROUTER' | 'DYNAMIC';

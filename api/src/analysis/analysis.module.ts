@@ -1,3 +1,4 @@
+import { RustParser } from './parsers/rust/rust.parser.js';
 import { GoParser } from './parsers/go/go.parser.js';
 import { NativeParser } from './parsers/native/native.parser.js';
 import { JvmParser } from './parsers/jvm/jvm.parser.js';
@@ -15,6 +16,7 @@ const parsers = [
   JvmParser,
   NativeParser,
   GoParser,
+  RustParser,
 ];
 
 @Module({

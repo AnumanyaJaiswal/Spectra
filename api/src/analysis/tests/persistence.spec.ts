@@ -1,3 +1,4 @@
+import { RustParser } from '../parsers/rust/rust.parser.js';
 import { GoParser } from '../parsers/go/go.parser.js';
 import { NativeParser } from '../parsers/native/native.parser.js';
 import { AnalysisReader } from '../http/analysis-reader.js';
@@ -42,6 +43,7 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
     registry.register(new JvmParser());
     registry.register(new NativeParser());
     registry.register(new GoParser());
+    registry.register(new RustParser());
     analyzer = new AnalysisService(registry);
     service = new SnapshotAnalysisService(db, repos, analyzer);
     await db.repository.create({
@@ -699,6 +701,71 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
             where: {
               analysisId: id,
               kind: 'CALLS',
+              targetName: 'load',
+              resolution: 'RESOLVED',
+            },
+          }),
+        ).toBe(1);
+        expect((await service.run(repositoryId, id)).cached).toBe(true);
+      } finally {
+        await db.blobCache.deleteMany({
+          where: { sha: { in: rows.map((r) => r.sha) } },
+        });
+      }
+    },
+  );
+  it(
+    'persists Rust Cargo facts, Axum handler links and cache',
+    dbTest,
+    async () => {
+      const rows = [
+        {
+          path: 'Cargo.toml',
+          content:
+            '[package]\nname="demo"\nversion="0.1.0"\n[dependencies]\naxum="0.8"',
+        },
+        {
+          path: 'src/main.rs',
+          content:
+            'use axum::{Router,routing::get};mod api;fn main(){let _app=Router::new().route("/users",get(api::list));}',
+        },
+        {
+          path: 'src/api.rs',
+          content: 'pub async fn list(){load();} fn load(){}',
+        },
+      ].map((row) => ({ ...row, sha: randomUUID() }));
+      try {
+        await db.blobCache.createMany({
+          data: rows.map(({ sha, content }) => ({ sha, content })),
+        });
+        const { id } = await db.repositoryAnalysis.create({
+          data: {
+            repositoryId,
+            commitSha: randomUUID(),
+            files: { create: rows.map(({ path, sha }) => ({ path, sha })) },
+          },
+        });
+        expect(await service.run(repositoryId, id)).toMatchObject({
+          status: 'COMPLETED',
+          summary: {
+            parsed: 2,
+            cargoManifests: 1,
+            rustDependencies: 1,
+            routes: 1,
+          },
+        });
+        const report = await readRoutes(db, repositoryId, id);
+        expect(report.routes[0]).toMatchObject({
+          path: '/users',
+          handlerId: expect.any(String),
+          framework: 'Axum',
+        });
+        expect(
+          await db.codeRelationship.count({
+            where: {
+              analysisId: id,
+              kind: 'CALLS',
+              sourceId: report.routes[0].handlerId!,
               targetName: 'load',
               resolution: 'RESOLVED',
             },

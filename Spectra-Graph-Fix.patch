@@ -1,0 +1,497 @@
+diff --git a/api/src/analysis/persistence/failure.ts b/api/src/analysis/persistence/failure.ts
+index 325a31d..3c60aff 100644
+--- a/api/src/analysis/persistence/failure.ts
++++ b/api/src/analysis/persistence/failure.ts
+@@ -20,10 +20,32 @@ export function analysisFailure(error: unknown, stage: Stage) {
+   )
+     return 'Repository source unavailable. Check GitHub access and retry.';
+   if (
+-    ['P2028', 'P2024', 'P1008', 'ETIMEDOUT'].includes(code) ||
+-    /transaction.*timed out|unable to start a transaction/i.test(msg)
++    code === 'P2024' ||
++    /unable to start a transaction|timed out fetching a new connection/i.test(
++      msg,
++    )
+   )
+-    return 'Database or connection timeout. Check connectivity and retry.';
++    return (
++      'Database connection pool timeout during ' +
++      stage +
++      '. Check pool availability and retry.'
++    );
++  if (code === 'P2028' && /expired|timeout|timed out/i.test(msg))
++    return (
++      'Database transaction timeout during ' +
++      (stage === 'database' ? 'graph save' : stage) +
++      '. Check worker logs and retry.'
++    );
++  if (code === 'P2028')
++    return 'Database transaction error. Check worker logs for timeout or rollback details.';
++  if (
++    code === 'P1008' ||
++    code === 'ETIMEDOUT' ||
++    /transaction.*timed out/i.test(msg)
++  )
++    return (
++      'Operation timeout during ' + stage + '. Check connectivity and retry.'
++    );
+   if (
+     ['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND', 'ENOENT'].includes(code) &&
+     stage === 'parser'
+diff --git a/api/src/analysis/persistence/graph-store.ts b/api/src/analysis/persistence/graph-store.ts
+index cda59c6..b67a56e 100644
+--- a/api/src/analysis/persistence/graph-store.ts
++++ b/api/src/analysis/persistence/graph-store.ts
+@@ -1,69 +1,81 @@
+-// Analysis ke symbols aur relationships ko database mein transaction ke andar replace karne ke liye.
++import { randomUUID } from 'node:crypto';
+ import { Prisma } from '../../generated/prisma/client.js';
+ import type { FileAnalysisResult } from '../types/analysis.types.js';
+-import { ANALYSIS_LIMITS } from '../constants/analysis.constants.js';
+ 
+-function json(value: unknown): Prisma.InputJsonValue {
+-  return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+-}
+-
+-// Only call inside the transaction that owns the current run.
+-export async function replaceGraph(
+-  tx: Prisma.TransactionClient,
+-  analysisId: string,
+-  files: FileAnalysisResult[],
+-) {
+-  const size = ANALYSIS_LIMITS.DATABASE_BATCH_SIZE;
+-  await tx.codeRelationship.deleteMany({ where: { analysisId } });
+-  await tx.codeSymbol.deleteMany({ where: { analysisId } });
+-  const ids = files.map((f) => f.fileId);
+-  const keep = ids.length
+-    ? Prisma.sql`AND id NOT IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})`
+-    : Prisma.empty;
+-  await tx.$executeRaw`UPDATE repository_files SET ast_facts=NULL
+-    WHERE analysis_id=${analysisId}::uuid AND ast_facts IS NOT NULL ${keep}`;
+-  const facts: string[] = [];
+-  let bytes = 0;
+-  async function flush() {
+-    if (!facts.length) return;
+-    const count = await tx.$executeRaw`
+-      UPDATE repository_files f SET ast_facts=u.facts
+-      FROM jsonb_to_recordset(${'[' + facts.join(',') + ']'}::jsonb) AS u(id uuid,facts jsonb)
+-      WHERE f.analysis_id=${analysisId}::uuid AND f.id=u.id`;
+-    if (count !== facts.length) throw new Error('Snapshot file mismatch');
+-    facts.length = 0;
+-    bytes = 0;
++// Prepare JSON before acquiring a connection. One parameter per chunk, not per column.
++const MAX_BYTES = 2 * 1024 * 1024;
++const MAX_ROWS = 5000;
++class Batches {
++  readonly payloads: string[] = [];
++  count = 0;
++  private pending: string[] = [];
++  private bytes = 2;
++  add(row: unknown) {
++    const item = JSON.stringify(row);
++    const length = Buffer.byteLength(item);
++    if (this.pending.length >= MAX_ROWS || this.bytes + length + 1 > MAX_BYTES)
++      this.flush();
++    this.pending.push(item);
++    this.bytes += length + 1;
++    this.count++;
++  }
++  flush() {
++    if (!this.pending.length) return;
++    this.payloads.push('[' + this.pending.join(',') + ']');
++    this.pending = [];
++    this.bytes = 2;
+   }
+-  const symbols: Prisma.CodeSymbolCreateManyInput[] = [];
+-  const edges: Prisma.CodeRelationshipCreateManyInput[] = [];
++}
++export function prepareGraph(analysisId: string, files: FileAnalysisResult[]) {
++  const facts = new Batches(),
++    symbols = new Batches(),
++    edges = new Batches();
++  let resolved = 0,
++    unresolved = 0,
++    external = 0;
++  const fileIds: string[] = [];
+   for (const f of files) {
+     if (f.analysisId !== analysisId) throw new Error('Mixed snapshots');
+-    // Step 4 emits a parent before its children.
++    fileIds.push(f.fileId);
+     for (const s of f.symbols) {
+-      const { range, parameters, decorators, metadata, ...fields } = s;
+-      symbols.push({
+-        ...fields,
+-        analysisId,
+-        startLine: range.start.line,
+-        startColumn: range.start.column,
+-        endLine: range.end.line,
+-        endColumn: range.end.column,
+-        parameters: json(parameters),
+-        decorators: json(decorators),
+-        metadata: json(metadata ?? {}),
++      if (s.fileId !== f.fileId) throw new Error('Symbol file mismatch');
++      symbols.add({
++        id: s.id,
++        file_id: s.fileId,
++        parent_id: s.parentId,
++        name: s.name,
++        qualified_name: s.qualifiedName,
++        kind: s.kind,
++        start_line: s.range.start.line,
++        start_column: s.range.start.column,
++        end_line: s.range.end.line,
++        end_column: s.range.end.column,
++        parameters: s.parameters,
++        return_type: s.returnType,
++        is_exported: s.isExported,
++        is_async: s.isAsync,
++        is_static: s.isStatic,
++        decorators: s.decorators,
++        metadata: s.metadata ?? {},
+       });
+     }
+     for (const e of f.relationships) {
+-      const { range, metadata, ...fields } = e;
+-      edges.push({
+-        ...fields,
+-        analysisId,
+-        line: range?.start.line,
+-        column: range?.start.column,
+-        metadata: json({ ...metadata, range }),
++      if (e.resolution === 'RESOLVED') resolved++;
++      if (e.resolution === 'UNRESOLVED') unresolved++;
++      if (e.resolution === 'EXTERNAL') external++;
++      edges.add({
++        id: randomUUID(),
++        source_id: e.sourceId,
++        target_id: e.targetId,
++        kind: e.kind,
++        resolution: e.resolution,
++        target_name: e.targetName,
++        line: e.range?.start.line,
++        column: e.range?.start.column,
++        metadata: { ...e.metadata, range: e.range },
+       });
+     }
+-    const item = JSON.stringify({
++    facts.add({
+       id: f.fileId,
+       facts: {
+         language: f.language,
+@@ -76,22 +88,60 @@ export async function replaceGraph(
+         routes: f.routes ?? [],
+       },
+     });
+-    const length = Buffer.byteLength(item);
+-    if (facts.length >= size || bytes + length > 2 * 1024 * 1024) await flush();
+-    facts.push(item);
+-    bytes += length;
+   }
+-  await flush();
+-  for (let i = 0; i < symbols.length; i += size)
+-    await tx.codeSymbol.createMany({ data: symbols.slice(i, i + size) });
+-  // All files' symbols must exist before cross-file edges are inserted.
+-  for (let i = 0; i < edges.length; i += size)
+-    await tx.codeRelationship.createMany({ data: edges.slice(i, i + size) });
++  facts.flush();
++  symbols.flush();
++  edges.flush();
+   return {
+-    symbols: symbols.length,
+-    relationships: edges.length,
+-    resolved: edges.filter((e) => e.resolution === 'RESOLVED').length,
+-    unresolved: edges.filter((e) => e.resolution === 'UNRESOLVED').length,
+-    external: edges.filter((e) => e.resolution === 'EXTERNAL').length,
++    analysisId,
++    fileIds,
++    facts: facts.payloads,
++    symbols: symbols.payloads,
++    edges: edges.payloads,
++    counts: {
++      symbols: symbols.count,
++      relationships: edges.count,
++      resolved,
++      unresolved,
++      external,
++    },
+   };
+ }
++
++// Caller holds the snapshot ownership lock. All writes commit or roll back together.
++export async function replaceGraph(
++  tx: Prisma.TransactionClient,
++  graph: ReturnType<typeof prepareGraph>,
++) {
++  const { analysisId, fileIds, counts } = graph;
++  await tx.codeRelationship.deleteMany({ where: { analysisId } });
++  await tx.codeSymbol.deleteMany({ where: { analysisId } });
++  const keep = fileIds.length
++    ? Prisma.sql`AND id NOT IN (${Prisma.join(fileIds.map((id) => Prisma.sql`${id}::uuid`))})`
++    : Prisma.empty;
++  await tx.$executeRaw`UPDATE repository_files SET ast_facts=NULL WHERE analysis_id=${analysisId}::uuid AND ast_facts IS NOT NULL ${keep}`;
++  let updated = 0,
++    inserted = 0,
++    linked = 0;
++  for (const payload of graph.facts)
++    updated += await tx.$executeRaw`
++ UPDATE repository_files f SET ast_facts=u.facts
++ FROM jsonb_to_recordset(${payload}::jsonb) AS u(id uuid,facts jsonb)
++ WHERE f.analysis_id=${analysisId}::uuid AND f.id=u.id`;
++  if (updated !== fileIds.length) throw new Error('Snapshot file mismatch');
++  // Use PostgreSQL table types for UUIDs, enums and JSON. Keep created_at defaults.
++  for (const payload of graph.symbols)
++    inserted += await tx.$executeRaw`
++ INSERT INTO code_symbols (analysis_id,id,file_id,parent_id,name,qualified_name,kind,start_line,start_column,end_line,end_column,parameters,return_type,is_exported,is_async,is_static,decorators,metadata)
++ SELECT ${analysisId}::uuid,s.id,s.file_id,s.parent_id,s.name,s.qualified_name,s.kind,s.start_line,s.start_column,s.end_line,s.end_column,s.parameters,s.return_type,s.is_exported,s.is_async,s.is_static,s.decorators,s.metadata
++ FROM jsonb_populate_recordset(NULL::code_symbols,${payload}::jsonb) AS s`;
++  if (inserted !== counts.symbols)
++    throw new Error('Snapshot symbol count mismatch');
++  for (const payload of graph.edges)
++    linked += await tx.$executeRaw`
++ INSERT INTO code_relationships (analysis_id,id,source_id,target_id,kind,resolution,target_name,line,"column",metadata)
++ SELECT ${analysisId}::uuid,e.id,e.source_id,e.target_id,e.kind,e.resolution,e.target_name,e.line,e."column",e.metadata
++ FROM jsonb_populate_recordset(NULL::code_relationships,${payload}::jsonb) AS e`;
++  if (linked !== counts.relationships)
++    throw new Error('Snapshot relationship count mismatch');
++}
+diff --git a/api/src/analysis/persistence/snapshot-analysis.service.ts b/api/src/analysis/persistence/snapshot-analysis.service.ts
+index 2cb2da4..9d69aa3 100644
+--- a/api/src/analysis/persistence/snapshot-analysis.service.ts
++++ b/api/src/analysis/persistence/snapshot-analysis.service.ts
+@@ -23,7 +23,7 @@ import {
+ import type { ResolutionOptions } from '../resolution/repository-program.js';
+ import type { SourceFileInput } from '../types/analysis.types.js';
+ import { discoverPackages } from '../resolution/import-policy.js';
+-import { replaceGraph } from './graph-store.js';
++import { prepareGraph, replaceGraph } from './graph-store.js';
+ 
+ const version = STATIC_ANALYSIS_VERSION + '-graph.3';
+ export const leaseMs = 30 * 60 * 1000;
+@@ -341,7 +341,68 @@ export class SnapshotAnalysisService {
+           ? ('PARTIAL' as const)
+           : ('COMPLETED' as const);
+       stage = 'database';
+-      return await this.db.$transaction(
++      const graph = prepareGraph(analysisId, parsed);
++      const counts = graph.counts;
++      const writes =
++        graph.facts.length + graph.symbols.length + graph.edges.length;
++      const summary = {
++        cacheKey: claim.cacheKey,
++        parsed: parsed.length,
++        routes: parsed.reduce((n, f) => n + (f.routes?.length ?? 0), 0),
++        manifestWarnings: warnings,
++        cargoManifests: rust.modules.size,
++        rustDependencies: new Set(
++          [...rust.modules.values()].flatMap((m) => [...m.deps]),
++        ).size,
++        goModules: go.modules.size,
++        goDependencies: new Set(
++          [...go.modules.values()].flatMap((m) => [...m.requires]),
++        ).size,
++        pythonDependencies: new Set(
++          [...python.modules.values()].flatMap((v) => [...v]),
++        ).size,
++        jvm: jvmReport(parsed),
++        jvmModules: jvm.modules.size,
++        jvmDependencies: new Set(
++          [...jvm.modules.values()].flatMap((v) => [...v]),
++        ).size,
++        packageScopes: scopes.size,
++        assets: parsed.reduce(
++          (n, f) =>
++            n +
++            f.relationships.filter(
++              (e) => e.metadata?.classification === 'ASSET',
++            ).length,
++          0,
++        ),
++        defaultValues: parsed.reduce(
++          (n, f) =>
++            n + f.symbols.filter((s) => s.metadata?.synthetic === true).length,
++          0,
++        ),
++        unsupported,
++        excluded,
++        overLimit,
++        unreadable,
++        skipped: skipped.length,
++        syntaxErrors,
++        ...counts,
++      };
++      const started = Date.now();
++      Logger.debug(
++        [
++          analysisId,
++          'graph save',
++          counts.symbols,
++          'symbols',
++          counts.relationships,
++          'relationships',
++          writes,
++          'batches',
++        ].join(' '),
++        'SnapshotAnalysisService',
++      );
++      const saved = await this.db.$transaction(
+         async (tx) => {
+           // This guarded update locks the row. A stale worker cannot replace a newer graph.
+           const lock = await tx.repositoryAnalysis.updateMany({
+@@ -349,51 +410,7 @@ export class SnapshotAnalysisService {
+             data: { lastAccessedAt: new Date() },
+           });
+           if (lock.count !== 1) throw new ConflictException('Run superseded');
+-          const counts = await replaceGraph(tx, analysisId, parsed);
+-          const summary = {
+-            cacheKey: claim.cacheKey,
+-            parsed: parsed.length,
+-            routes: parsed.reduce((n, f) => n + (f.routes?.length ?? 0), 0),
+-            manifestWarnings: warnings,
+-            cargoManifests: rust.modules.size,
+-            rustDependencies: new Set(
+-              [...rust.modules.values()].flatMap((m) => [...m.deps]),
+-            ).size,
+-            goModules: go.modules.size,
+-            goDependencies: new Set(
+-              [...go.modules.values()].flatMap((m) => [...m.requires]),
+-            ).size,
+-            pythonDependencies: new Set(
+-              [...python.modules.values()].flatMap((v) => [...v]),
+-            ).size,
+-            jvm: jvmReport(parsed),
+-            jvmModules: jvm.modules.size,
+-            jvmDependencies: new Set(
+-              [...jvm.modules.values()].flatMap((v) => [...v]),
+-            ).size,
+-            packageScopes: scopes.size,
+-            assets: parsed.reduce(
+-              (n, f) =>
+-                n +
+-                f.relationships.filter(
+-                  (e) => e.metadata?.classification === 'ASSET',
+-                ).length,
+-              0,
+-            ),
+-            defaultValues: parsed.reduce(
+-              (n, f) =>
+-                n +
+-                f.symbols.filter((s) => s.metadata?.synthetic === true).length,
+-              0,
+-            ),
+-            unsupported,
+-            excluded,
+-            overLimit,
+-            unreadable,
+-            skipped: skipped.length,
+-            syntaxErrors,
+-            ...counts,
+-          };
++          await replaceGraph(tx, graph);
+           await tx.repositoryAnalysis.updateMany({
+             where,
+             data: {
+@@ -406,6 +423,11 @@ export class SnapshotAnalysisService {
+         },
+         { timeout: 60000, maxWait: 10000 },
+       );
++      Logger.debug(
++        [analysisId, 'graph committed', Date.now() - started, 'ms'].join(' '),
++        'SnapshotAnalysisService',
++      );
++      return saved;
+     } catch (error) {
+       const reason = analysisFailure(error, stage);
+       Logger.error(
+diff --git a/api/src/analysis/tests/bulk-graph.spec.ts b/api/src/analysis/tests/bulk-graph.spec.ts
+new file mode 100644
+index 0000000..1bc8d57
+--- /dev/null
++++ b/api/src/analysis/tests/bulk-graph.spec.ts
+@@ -0,0 +1,71 @@
++import { it, expect } from 'vitest';
++import { prepareGraph } from '../persistence/graph-store.js';
++import { analysisFailure } from '../persistence/failure.js';
++import { RustParser } from '../parsers/rust/rust.parser.js';
++async function sample() {
++  return new RustParser().parse({
++    path: 'src/main.rs',
++    content: 'fn main(){println!("hello");}',
++    analysisId: 'a',
++    fileId: 'f',
++    sha: 'x',
++  });
++}
++it('packs 40k edges into bounded writes and preserves ids, ranges and metadata', async () => {
++  const f = await sample();
++  const e = f.relationships.find((x) => x.kind === 'CALLS')!;
++  f.relationships = Array.from({ length: 40001 }, () => e);
++  const plan = prepareGraph('a', [f]);
++  expect(plan.edges.length).toBeLessThanOrEqual(12);
++  const ids = new Set<string>();
++  for (const chunk of plan.edges) {
++    expect(Buffer.byteLength(chunk)).toBeLessThanOrEqual(2 * 1024 * 1024);
++    const rows = JSON.parse(chunk);
++    expect(rows.length).toBeLessThanOrEqual(5000);
++    expect(rows[0]).toMatchObject({
++      target_name: 'println!',
++      target_id: null,
++      source_id: e.sourceId,
++      metadata: { range: e.range },
++    });
++    for (const row of rows) ids.add(row.id);
++  }
++  expect(ids.size).toBe(40001);
++  expect(plan.counts.unresolved).toBe(ids.size);
++});
++it('splits wide rows by bytes before reaching the row limit', async () => {
++  const f = await sample();
++  f.relationships = Array.from({ length: 30 }, () => ({
++    ...f.relationships[0],
++    metadata: { payload: 'é'.repeat(50000) },
++  }));
++  const graph = prepareGraph('a', [f]);
++  expect(graph.edges.length).toBe(2);
++  expect(graph.edges.flatMap((v) => JSON.parse(v))).toHaveLength(30);
++});
++it('rejects cross-snapshot writes during preparation', async () => {
++  const f = await sample();
++  expect(() => prepareGraph('other', [f])).toThrow('Mixed snapshots');
++  f.symbols[0].fileId = 'wrong';
++  expect(() => prepareGraph('a', [f])).toThrow('Symbol file mismatch');
++});
++it('distinguishes connection wait from graph transaction expiry', () => {
++  expect(analysisFailure({ code: 'P2024' }, 'source')).toContain(
++    'pool timeout',
++  );
++  expect(
++    analysisFailure(
++      { code: 'P2028', message: 'Transaction already expired' },
++      'database',
++    ),
++  ).toContain('graph save');
++  expect(
++    analysisFailure(
++      {
++        code: 'P2028',
++        message: 'Unable to start a transaction in the given time',
++      },
++      'database',
++    ),
++  ).toContain('pool timeout');
++});
+diff --git a/api/src/analysis/tests/persistence.spec.ts b/api/src/analysis/tests/persistence.spec.ts
+index 2144852..17f2452 100644
+--- a/api/src/analysis/tests/persistence.spec.ts
++++ b/api/src/analysis/tests/persistence.spec.ts
+@@ -149,7 +149,10 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
+       try {
+         await expect(
+           service.run(repositoryId, id, {}, true),
+-        ).rejects.toMatchObject({ code: 'P2003' });
++        ).rejects.toMatchObject({
++          code: 'P2010',
++          meta: { driverAdapterError: { cause: { originalCode: '23503' } } },
++        });
+       } finally {
+         spy.mockRestore();
+       }

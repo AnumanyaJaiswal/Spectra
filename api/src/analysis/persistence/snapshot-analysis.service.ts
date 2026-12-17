@@ -1,3 +1,4 @@
+import { loadCargo, type Crates } from '../parsers/rust/cargo.js';
 import { loadGoModules, type GoModules } from '../parsers/go/modules.js';
 import { loadPythonPackages } from '../parsers/python/packages.js';
 import { jvmReport } from '../parsers/jvm/report.js';
@@ -40,7 +41,7 @@ export class SnapshotAnalysisService {
     analysisId: string,
     options: Omit<
       ResolutionOptions,
-      'goModules' | 'pythonPackages' | 'packageScopes' | 'jvmModules'
+      'crates' | 'goModules' | 'pythonPackages' | 'packageScopes' | 'jvmModules'
     > = {},
     force = false,
     mode: 'direct' | 'enqueue' | 'worker' = 'direct',
@@ -213,6 +214,17 @@ export class SnapshotAnalysisService {
           )
         : { modules: new Map<string, Set<string>>(), warnings: [] };
       warnings.push(...jvm.warnings);
+      const rust = rows.some((r) => /\.rs$/i.test(r.path))
+        ? await loadCargo(rows, (batch) =>
+            this.repos.readAnalysisBatch(
+              repositoryId,
+              analysisId,
+              batch,
+              limits.FILE_CONCURRENCY,
+            ),
+          )
+        : { modules: new Map() as Crates, warnings: [] };
+      warnings.push(...rust.warnings);
       const go = rows.some((r) => /\.go$/i.test(r.path))
         ? await loadGoModules(rows, (batch) =>
             this.repos.readAnalysisBatch(
@@ -308,6 +320,7 @@ export class SnapshotAnalysisService {
         {
           ...options,
           packageScopes: scopes,
+          crates: rust.modules,
           goModules: go.modules,
           pythonPackages: python.modules,
           jvmModules: jvm.modules,
@@ -342,6 +355,10 @@ export class SnapshotAnalysisService {
             parsed: parsed.length,
             routes: parsed.reduce((n, f) => n + (f.routes?.length ?? 0), 0),
             manifestWarnings: warnings,
+            cargoManifests: rust.modules.size,
+            rustDependencies: new Set(
+              [...rust.modules.values()].flatMap((m) => [...m.deps]),
+            ).size,
             goModules: go.modules.size,
             goDependencies: new Set(
               [...go.modules.values()].flatMap((m) => [...m.requires]),
