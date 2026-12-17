@@ -3,7 +3,12 @@ import { parse } from 'smol-toml';
 import { isObject } from '../../../scanner/manifest-detector.js';
 export type Crates = Map<
   string,
-  { name: string; deps: Set<string>; aliases: Map<string, string> }
+  {
+    name: string;
+    deps: Set<string>;
+    aliases: Map<string, string>;
+    paths?: Map<string, string>;
+  }
 >;
 type Row = {
   id: string;
@@ -26,6 +31,7 @@ export async function loadCargo(
         name: '',
         deps: new Set(),
         aliases: new Map(),
+        paths: new Map(),
       });
       if (
         i + j >= 100 ||
@@ -70,7 +76,19 @@ export async function loadCargo(
                 : alias;
             const key = alias.replaceAll('-', '_');
             m.aliases.set(key, original.replaceAll('-', '_'));
-            if (!(isObject(spec) && spec.path)) m.deps.add(key);
+            if (isObject(spec) && typeof spec.path === 'string') {
+              const target = posix
+                .normalize(posix.join(posix.dirname(row.path), spec.path))
+                .replace(/\/$/, '');
+              m.paths!.set(
+                key,
+                posix.isAbsolute(spec.path) ||
+                  target === '..' ||
+                  target.startsWith('../')
+                  ? ''
+                  : target,
+              );
+            } else m.deps.add(key);
           }
         }
       } catch {

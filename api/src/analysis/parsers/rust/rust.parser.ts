@@ -1,3 +1,4 @@
+import { rustRecovery } from './recovery.js';
 import { Injectable } from '@nestjs/common';
 import { createRequire } from 'node:module';
 import { Language, Parser } from 'web-tree-sitter';
@@ -12,7 +13,7 @@ let grammar: Promise<Language> | undefined;
 async function load() {
   await Parser.init();
   const wasm = createRequire(import.meta.url).resolve(
-    'tree-sitter-wasms/out/tree-sitter-rust.wasm',
+    'tree-sitter-rust/tree-sitter-rust.wasm',
   );
   return Language.load(wasm);
 }
@@ -20,7 +21,7 @@ async function load() {
 @Injectable()
 export class RustParser implements CodeParser {
   readonly name = 'tree-sitter-rust';
-  readonly version = '1.0.0';
+  readonly version = '1.1.0';
   readonly languages = ['RUST'] as const;
   readonly extensions = SUPPORTED_EXTENSIONS.RUST;
   async parse(file: SourceFileInput) {
@@ -34,7 +35,37 @@ export class RustParser implements CodeParser {
       const tree = parser.parse(file.content);
       if (!tree) throw new Error('Rust parse interrupted');
       try {
-        return extractRust(this, file, tree.rootNode);
+        if (!tree.rootNode.hasError)
+          return extractRust(this, file, tree.rootNode);
+        const { first, candidate } = rustRecovery(tree.rootNode, file.content);
+        const point = (first ?? tree.rootNode).startPosition;
+        if (candidate) {
+          const retry = parser.parse(candidate);
+          try {
+            if (retry && !retry.rootNode.hasError) {
+              const result = extractRust(this, file, retry.rootNode);
+              result.diagnostics.push({
+                severity: 'INFO',
+                message: 'Recovered Rust grammar limitation',
+                line: point.row + 1,
+                column: point.column + 1,
+              });
+              return result;
+            }
+          } finally {
+            retry?.delete();
+          }
+        }
+        const result = extractRust(this, file, tree.rootNode);
+        result.diagnostics.push({
+          severity: 'ERROR',
+          message: first?.isMissing
+            ? 'Missing Rust token ' + first.type
+            : 'Incomplete Rust syntax',
+          line: point.row + 1,
+          column: point.column + 1,
+        });
+        return result;
       } finally {
         tree.delete();
       }

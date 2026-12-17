@@ -214,3 +214,106 @@ it('handles a Cargo alias for Axum and nested use trees', async () => {
   );
   expect(r.routes[0]).toMatchObject({ framework: 'Axum', handler: 'h' });
 });
+it.each([
+  'fn f(){let _ = async |x| {x};}',
+  'struct A<T, const N:bool=false>(T);',
+  'fn f(n:u8){match n {0..64=>(),_=>()}}',
+  'fn f(x:X){match x {X {0: Y::A, ..}=>(),_=>()}}',
+  'fn f(x:X){match x {default@X::A=>(),_=>()}}',
+  'macro_rules! m { ($x:ident)=>{ other!([$] $x); } }',
+  'impl T for Manager<diesel::Wrapper::<diesel::Connection>\n> {fn run(){}}',
+])('accepts Rust syntax %s', async (code) => {
+  const r = await run(code);
+  expect(r.parsed[0].diagnostics.filter((d) => d.severity === 'ERROR')).toEqual(
+    [],
+  );
+});
+it('keeps a real syntax failure alongside recoverable tokens', async () => {
+  const r = await run(
+    'fn f(x:X){match x {default@X::A=>(),_=>()}}\nfn broken( {',
+  );
+  expect(r.parsed[0].diagnostics).toContainEqual(
+    expect.objectContaining({
+      severity: 'ERROR',
+      line: expect.any(Number),
+      column: expect.any(Number),
+    }),
+  );
+});
+it('links reexports, typed fields and std macro aliases', async () => {
+  const r = await run(
+    'mod a{pub fn go(){}} pub use crate::a::go as start; struct B{} impl B{fn run(&self){}} struct C{b:B} impl C{fn f(&self){self.b.run(); crate::start();}} use std::println as out;fn main(){out!("ok");}',
+  );
+  expect(r.target('crate::start')).toBe('src/main.rs.a::go');
+  expect(r.target('self.b.run')).toBe('src/main.rs.B::run');
+  expect(r.edge('out!')?.resolution).toBe('EXTERNAL');
+});
+it('keeps conflicting and cyclic reexports unresolved', async () => {
+  const r = await run(
+    'mod a{pub fn go(){}} mod b{pub fn go(){}} pub use self::a::*; pub use self::b::*;pub use crate::x as y;pub use crate::y as x;fn main(){go();x();}',
+  );
+  expect(r.edge('go')?.resolution).toBe('UNRESOLVED');
+  expect(r.edge('x')?.resolution).toBe('UNRESOLVED');
+});
+it('selects Cargo paths despite duplicate packages and a build script', async () => {
+  const modules: Crates = new Map(
+    ['app', 'a', 'b'].map((dir) => [
+      dir,
+      {
+        name: dir === 'app' ? dir : 'pkg',
+        deps: new Set<string>(),
+        aliases: new Map([['lib', 'pkg']]),
+        paths: new Map([['lib', 'a']]),
+      },
+    ]),
+  );
+  const r = await run(
+    {
+      'app/src/main.rs': 'fn main(){lib::build();lib::go();}',
+      'a/build.rs': 'fn main(){}',
+      'a/src/lib.rs':
+        'pub fn build(){} mod task{pub fn go(){}} pub use self::task::*;',
+      'b/src/lib.rs': 'pub fn build(){}',
+    },
+    modules,
+  );
+  expect(r.target('lib::build')).toBe('a/src/lib.rs.build');
+  expect(r.target('lib::go')).toBe('a/src/lib.rs.task::go');
+});
+it('resolves parent imports and preserves call text after recovery', async () => {
+  const r = await run(
+    'fn helper(){} mod tests{use super::*;fn f(){helper();}} fn g(x:X){send(match x {default@X::A=>(),_=>()});}',
+  );
+  expect(r.target('helper')).toBe('src/main.rs.helper');
+  expect(
+    r.parsed[0].calls.find((c) => c.calleeName === 'send')?.expression,
+  ).toContain('default@X');
+});
+it('resolves macro_use via a local crate reexport', async () => {
+  const modules: Crates = new Map(
+    ['app', 'lib', 'mac'].map((dir) => [
+      dir,
+      {
+        name: dir,
+        deps: new Set<string>(),
+        aliases: new Map([
+          ['lib', 'lib'],
+          ['mac', 'mac'],
+        ]),
+        paths: new Map([
+          ['lib', 'lib'],
+          ['mac', 'mac'],
+        ]),
+      },
+    ]),
+  );
+  const r = await run(
+    {
+      'app/src/main.rs': '#[macro_use] extern crate lib; fn main(){hello!();}',
+      'lib/src/lib.rs': 'pub use mac::*;',
+      'mac/src/lib.rs': '#[proc_macro] pub fn hello(){}',
+    },
+    modules,
+  );
+  expect(r.target('hello!')).toBe('mac/src/lib.rs.hello');
+});

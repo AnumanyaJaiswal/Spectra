@@ -93,7 +93,14 @@ export function extractRust(
       isTypeOnly: false,
       isDynamic: false,
     });
-    edge(owner, n, 'IMPORTS', full, { scope, alias });
+    let declaration: Node | null = n;
+    while (declaration && declaration.type !== 'use_declaration')
+      declaration = declaration.parent;
+    edge(owner, n, 'IMPORTS', full, {
+      scope,
+      alias,
+      reexport: kids(declaration).some((c) => c.type === 'visibility_modifier'),
+    });
   }
   let visited = 0,
     bytes = 0;
@@ -119,7 +126,14 @@ export function extractRust(
       cls = impl;
     const name = field(n, 'name')?.text;
     const kind = kinds.get(n.type);
-    if (n.type === 'use_declaration') {
+    if (
+      n.type === 'extern_crate_declaration' &&
+      name &&
+      n.previousNamedSibling?.type === 'attribute_item' &&
+      /^#\[macro_use\]$/.test(n.previousNamedSibling.text)
+    ) {
+      edge(owner, n, 'IMPORTS', name, { scope, macroUse: true });
+    } else if (n.type === 'use_declaration') {
       const arg = field(n, 'argument');
       if (arg) use(arg, owner, scope);
     } else if (n.type === 'impl_item') {
@@ -176,6 +190,9 @@ export function extractRust(
           })),
           metadata: {
             key,
+            macro:
+              n.type === 'macro_definition' ||
+              decorators.some((d) => d.name === 'proc_macro'),
             scope,
             impl,
             local: n.type === 'let_declaration',
@@ -223,12 +240,14 @@ export function extractRust(
       if (fn) {
         const macro = n.type === 'macro_invocation';
         const target = fn.text + (macro ? '!' : '');
-        const args = kids(field(n, 'arguments')).map((a) => a.text);
+        const args = kids(field(n, 'arguments')).map((a) =>
+          file.content.slice(a.startIndex, a.endIndex),
+        );
         if (n.type !== 'struct_expression')
           r.calls.push({
             callerId: owner.id,
             calleeName: target,
-            expression: n.text,
+            expression: file.content.slice(n.startIndex, n.endIndex),
             arguments: args,
             range: range(n),
             isOptional: false,
@@ -252,10 +271,5 @@ export function extractRust(
         block: n.type === 'block' ? n : block,
       });
   }
-  if (tree.hasError)
-    r.diagnostics.push({
-      severity: 'ERROR',
-      message: 'Incomplete Rust syntax',
-    });
   return r;
 }
