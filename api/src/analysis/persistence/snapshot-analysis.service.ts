@@ -23,7 +23,7 @@ import {
 import type { ResolutionOptions } from '../resolution/repository-program.js';
 import type { SourceFileInput } from '../types/analysis.types.js';
 import { discoverPackages } from '../resolution/import-policy.js';
-import { replaceGraph } from './graph-store.js';
+import { prepareGraph, replaceGraph } from './graph-store.js';
 
 const version = STATIC_ANALYSIS_VERSION + '-graph.3';
 export const leaseMs = 30 * 60 * 1000;
@@ -341,7 +341,68 @@ export class SnapshotAnalysisService {
           ? ('PARTIAL' as const)
           : ('COMPLETED' as const);
       stage = 'database';
-      return await this.db.$transaction(
+      const graph = prepareGraph(analysisId, parsed);
+      const counts = graph.counts;
+      const writes =
+        graph.facts.length + graph.symbols.length + graph.edges.length;
+      const summary = {
+        cacheKey: claim.cacheKey,
+        parsed: parsed.length,
+        routes: parsed.reduce((n, f) => n + (f.routes?.length ?? 0), 0),
+        manifestWarnings: warnings,
+        cargoManifests: rust.modules.size,
+        rustDependencies: new Set(
+          [...rust.modules.values()].flatMap((m) => [...m.deps]),
+        ).size,
+        goModules: go.modules.size,
+        goDependencies: new Set(
+          [...go.modules.values()].flatMap((m) => [...m.requires]),
+        ).size,
+        pythonDependencies: new Set(
+          [...python.modules.values()].flatMap((v) => [...v]),
+        ).size,
+        jvm: jvmReport(parsed),
+        jvmModules: jvm.modules.size,
+        jvmDependencies: new Set(
+          [...jvm.modules.values()].flatMap((v) => [...v]),
+        ).size,
+        packageScopes: scopes.size,
+        assets: parsed.reduce(
+          (n, f) =>
+            n +
+            f.relationships.filter(
+              (e) => e.metadata?.classification === 'ASSET',
+            ).length,
+          0,
+        ),
+        defaultValues: parsed.reduce(
+          (n, f) =>
+            n + f.symbols.filter((s) => s.metadata?.synthetic === true).length,
+          0,
+        ),
+        unsupported,
+        excluded,
+        overLimit,
+        unreadable,
+        skipped: skipped.length,
+        syntaxErrors,
+        ...counts,
+      };
+      const started = Date.now();
+      Logger.debug(
+        [
+          analysisId,
+          'graph save',
+          counts.symbols,
+          'symbols',
+          counts.relationships,
+          'relationships',
+          writes,
+          'batches',
+        ].join(' '),
+        'SnapshotAnalysisService',
+      );
+      const saved = await this.db.$transaction(
         async (tx) => {
           // This guarded update locks the row. A stale worker cannot replace a newer graph.
           const lock = await tx.repositoryAnalysis.updateMany({
@@ -349,51 +410,7 @@ export class SnapshotAnalysisService {
             data: { lastAccessedAt: new Date() },
           });
           if (lock.count !== 1) throw new ConflictException('Run superseded');
-          const counts = await replaceGraph(tx, analysisId, parsed);
-          const summary = {
-            cacheKey: claim.cacheKey,
-            parsed: parsed.length,
-            routes: parsed.reduce((n, f) => n + (f.routes?.length ?? 0), 0),
-            manifestWarnings: warnings,
-            cargoManifests: rust.modules.size,
-            rustDependencies: new Set(
-              [...rust.modules.values()].flatMap((m) => [...m.deps]),
-            ).size,
-            goModules: go.modules.size,
-            goDependencies: new Set(
-              [...go.modules.values()].flatMap((m) => [...m.requires]),
-            ).size,
-            pythonDependencies: new Set(
-              [...python.modules.values()].flatMap((v) => [...v]),
-            ).size,
-            jvm: jvmReport(parsed),
-            jvmModules: jvm.modules.size,
-            jvmDependencies: new Set(
-              [...jvm.modules.values()].flatMap((v) => [...v]),
-            ).size,
-            packageScopes: scopes.size,
-            assets: parsed.reduce(
-              (n, f) =>
-                n +
-                f.relationships.filter(
-                  (e) => e.metadata?.classification === 'ASSET',
-                ).length,
-              0,
-            ),
-            defaultValues: parsed.reduce(
-              (n, f) =>
-                n +
-                f.symbols.filter((s) => s.metadata?.synthetic === true).length,
-              0,
-            ),
-            unsupported,
-            excluded,
-            overLimit,
-            unreadable,
-            skipped: skipped.length,
-            syntaxErrors,
-            ...counts,
-          };
+          await replaceGraph(tx, graph);
           await tx.repositoryAnalysis.updateMany({
             where,
             data: {
@@ -406,6 +423,11 @@ export class SnapshotAnalysisService {
         },
         { timeout: 60000, maxWait: 10000 },
       );
+      Logger.debug(
+        [analysisId, 'graph committed', Date.now() - started, 'ms'].join(' '),
+        'SnapshotAnalysisService',
+      );
+      return saved;
     } catch (error) {
       const reason = analysisFailure(error, stage);
       Logger.error(

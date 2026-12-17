@@ -22,10 +22,32 @@ export function analysisFailure(error: unknown, stage: Stage) {
   )
     return 'Repository source unavailable. Check GitHub access and retry.';
   if (
-    ['P2028', 'P2024', 'P1008', 'ETIMEDOUT'].includes(code) ||
-    /transaction.*timed out|unable to start a transaction/i.test(msg)
+    code === 'P2024' ||
+    /unable to start a transaction|timed out fetching a new connection/i.test(
+      msg,
+    )
   )
-    return 'Database or connection timeout. Check connectivity and retry.';
+    return (
+      'Database connection pool timeout during ' +
+      stage +
+      '. Check pool availability and retry.'
+    );
+  if (code === 'P2028' && /expired|timeout|timed out/i.test(msg))
+    return (
+      'Database transaction timeout during ' +
+      (stage === 'database' ? 'graph save' : stage) +
+      '. Check worker logs and retry.'
+    );
+  if (code === 'P2028')
+    return 'Database transaction error. Check worker logs for timeout or rollback details.';
+  if (
+    code === 'P1008' ||
+    code === 'ETIMEDOUT' ||
+    /transaction.*timed out/i.test(msg)
+  )
+    return (
+      'Operation timeout during ' + stage + '. Check connectivity and retry.'
+    );
   if (
     ['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND', 'ENOENT'].includes(code) &&
     stage === 'parser'

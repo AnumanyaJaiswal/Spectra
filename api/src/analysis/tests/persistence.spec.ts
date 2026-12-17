@@ -149,7 +149,10 @@ describe.skipIf(!url)('PostgreSQL snapshot persistence', () => {
       try {
         await expect(
           service.run(repositoryId, id, {}, true),
-        ).rejects.toMatchObject({ code: 'P2003' });
+        ).rejects.toMatchObject({
+          code: 'P2010',
+          meta: { driverAdapterError: { cause: { originalCode: '23503' } } },
+        });
       } finally {
         spy.mockRestore();
       }
