@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { staticApi } from '../api/analysis'
+
+const GraphCanvas = lazy(() => import('../features/graphs/GraphCanvas'))
 
 const button =
   'rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium hover:bg-blue-50 disabled:opacity-50'
@@ -204,7 +206,17 @@ function Report({ api, scope, tab }) {
           </button>
         </p>
       )}
-      {data && <Rows key={view} data={data} tab={tab} />}
+      {data && (tab === 'graph' ? (
+        <>
+          <Suspense fallback={<p role="status">Loading canvas…</p>}>
+            <GraphCanvas key={view} graph={data} />
+          </Suspense>
+          <details>
+            <summary className="cursor-pointer py-2 font-medium">Relationship list</summary>
+            <Rows key={view} data={data} tab={tab} />
+          </details>
+        </>
+      ) : <Rows data={data} tab={tab} />)}
       {paged && (
         <div className="flex items-center gap-3">
           <button
