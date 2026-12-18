@@ -37,6 +37,9 @@ export class GraphService {
             qualifiedName: true,
             kind: true,
             startLine: true,
+            endLine: true,
+            name: true,
+            file: { select: { path: true } },
           },
           take: 50001,
         });
@@ -59,7 +62,14 @@ export class GraphService {
           throw new PayloadTooLargeException(
             'Graph exceeds 100000 relationships',
           );
-        return { row, symbols, relations };
+        return {
+          row,
+          symbols: symbols.map(({ file, ...symbol }) => ({
+            ...symbol,
+            filePath: file.path,
+          })),
+          relations,
+        };
       },
       { isolationLevel: 'RepeatableRead', maxWait: 10000, timeout: 30000 },
     );

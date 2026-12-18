@@ -94,6 +94,15 @@ it('handles long chains without recursive DFS', () => {
     ),
   ).toEqual([]);
 });
+it('keeps navigation and stable edge IDs for file-level calls', () => {
+  const file = { ...sym('a', 'FILE'), filePath: 'Backend/server.js', endLine: 120 };
+  const fn = { ...sym('b', 'FUNCTION', 'a'), name: 'start', endLine: 12 };
+  const graph = buildGraph('calls', [file, fn], [edge('a', 'b')]);
+  expect(graph.nodes[0].displayName).toBe('server.js');
+  expect(graph.nodes[1].endLine).toBe(12);
+  expect(graph.edges[0].id).toBe('a:CALLS:b');
+});
+
 it('sanitizes Mermaid labels and limits large diagrams', () => {
   const graph = buildGraph('calls', [sym('bad"]\nclick <tag>')], []);
   expect(mermaid(graph)).not.toContain('<tag>');

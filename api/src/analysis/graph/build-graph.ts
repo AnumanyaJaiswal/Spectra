@@ -19,12 +19,13 @@ export type Focus = { id: string; depth: number; direction: 'in' | 'out' };
 type SymbolRow = Pick<
   CodeSymbol,
   'id' | 'fileId' | 'qualifiedName' | 'kind' | 'startLine'
->;
+> & { name?: string; endLine?: number; filePath?: string };
 type Relation = Pick<
   CodeRelationship,
   'sourceId' | 'targetId' | 'kind' | 'resolution' | 'line'
 > & { metadata?: unknown };
 type Link = {
+  id: string;
   source: string;
   target: string;
   kind: Relation['kind'];
@@ -97,6 +98,7 @@ export function buildGraph(
     selected.set(b.id, b);
     const key = [a.id, r.kind, b.id].join(':');
     const link: Link = grouped.get(key) ?? {
+      id: key,
       source: a.id,
       target: b.id,
       kind: r.kind,
@@ -155,7 +157,14 @@ export function buildGraph(
           }
         : omitted,
     assetKindsInFullView: view === 'files' ? assets : undefined,
-    nodes: nodes.map((n) => ({ ...n, ...degrees.get(n.id)! })),
+    nodes: nodes.map((n) => ({
+      ...n,
+      displayName:
+        n.kind === 'FILE'
+          ? (n.filePath || n.qualifiedName).split('/').pop() || n.qualifiedName
+          : n.name || n.qualifiedName,
+      ...degrees.get(n.id)!,
+    })),
     edges,
     cycleGroups: cyclicGroups(
       nodes.map((n) => n.id),
