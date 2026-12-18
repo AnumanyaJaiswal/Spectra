@@ -19,3 +19,14 @@
 .sg-card strong{margin-top:4px;font-size:15px}
 .sg-card .react-flow__handle{background:#4879ad;width:8px;height:8px}
 @media(max-width:640px){.sg-shell .react-flow__minimap{display:none}.sg-bar{padding:8px;gap:6px;font-size:12px}}
+.sg-files{padding:14px 16px 0}
+.sg-options,.sg-key{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.sg-options button,.sg-options select{border:1px solid #cad5e3;border-radius:8px;background:#fff;padding:7px 11px;max-width:100%;cursor:pointer}
+.sg-options button{text-transform:capitalize;font-weight:600}
+.sg-options button[aria-pressed=true]{background:#183b60;color:white}
+.sg-key{font-size:12px;color:#475569;margin-top:10px;gap:14px}
+.sg-key b:first-child{color:#0369a1}
+.sg-key b:nth-child(2){color:#047857}
+.sg-key b:last-of-type{color:#be123c}
+.sg-card[data-cycle=true]{border:2px solid #be123c;background:#fff1f2}
+.sg-empty{padding:48px 16px;text-align:center}

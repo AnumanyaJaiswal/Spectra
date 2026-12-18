@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { ReactFlow, Background, Controls, MiniMap, Handle, Position, useNodesState, useReactFlow, ReactFlowProvider } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { layout } from './utils/layout'
+import FileTools from './FileTools'
+import { fileIndex, fileView, fileLayout } from './utils/fileView'
 import './canvas.css'
 
 function SymbolCard({ data }) {
   return (
-    <div className="sg-card" data-focus={data.focused} title={data.qualifiedName}>
+    <div className="sg-card" data-focus={data.focused} data-cycle={data.cyclic} title={data.qualifiedName}>
       <Handle type="target" position={data.vertical ? Position.Top : Position.Left} />
       <div><span>{data.kind}</span> <small>↓ {data.incoming} · ↑ {data.outgoing}</small></div>
       <strong>{data.label}</strong>
@@ -35,7 +37,14 @@ function Board({ model, onFocus, expanded }) {
   )
 }
 
-export default function GraphCanvas({ graph }) {
+export default function GraphCanvas({ graph: source }) {
+  const [mode, setMode] = useState('files')
+  const [path, setPath] = useState('')
+  const [cycle, setCycle] = useState('')
+  const [direction, setDirection] = useState('both')
+  const index = useMemo(() => source.view === 'files' ? fileIndex(source) : null, [source])
+  const graph = useMemo(() => index ? fileView(source, index, mode, path, cycle) : source,
+    [source, index, mode, path, cycle])
   const [focus, setFocus] = useState('')
   const [term, setTerm] = useState('')
   const [axis, setAxis] = useState('LR')
@@ -43,7 +52,8 @@ export default function GraphCanvas({ graph }) {
   const [reset, setReset] = useState(0)
   const current = graph.nodes.find(n => n.id === focus)
   const id = current?.id || ''
-  const model = useMemo(() => layout(graph, id, axis), [graph, id, axis])
+  const model = useMemo(() => index ? fileLayout(graph, index, id, axis, direction)
+    : layout(graph, id, axis), [graph, index, id, axis, direction])
   const matches = term.trim() ? graph.nodes.filter(n =>
     n.qualifiedName.toLowerCase().includes(term.trim().toLowerCase())).slice(0, 10) : []
   useEffect(() => {
@@ -52,10 +62,28 @@ export default function GraphCanvas({ graph }) {
     window.addEventListener('keydown', exit)
     return () => window.removeEventListener('keydown', exit)
   }, [expanded])
-  function select(value) { setFocus(value); setTerm('') }
-  if (!graph.nodes.length) return <p role="status">No nodes in this view.</p>
+  function change(next, folder = '', group = '') {
+    setMode(next)
+    setPath(folder)
+    setCycle(group)
+    setFocus('')
+    setTerm('')
+    setDirection('both')
+  }
+  function select(value) {
+    if (index && value && mode === 'folders') {
+      change('files', graph.nodes.find(n => n.id === value).qualifiedName)
+      return
+    }
+    if (index && path) setPath('')
+    setDirection('both')
+    setFocus(value)
+    setTerm('')
+  }
+  if (!source.nodes.length) return <p role="status">No nodes in this view.</p>
   return (
     <div className={'sg-shell' + (expanded ? ' sg-expanded' : '')}>
+      {index && <FileTools {...{ index, source, mode, change, path, cycle, current, direction, setDirection }} />}
       <div className="sg-bar">
         <div className="sg-search">
           <input aria-label="Find graph node" placeholder="Find a file or symbol…" value={term}
@@ -69,7 +97,7 @@ export default function GraphCanvas({ graph }) {
           </div>}
         </div>
         <button onClick={() => setAxis(axis === 'LR' ? 'TB' : 'LR')}>{axis === 'LR' ? 'Arrange vertically' : 'Arrange horizontally'}</button>
-        <button onClick={() => { select(''); setReset(reset + 1) }}>Reset</button>
+        <button onClick={() => { change('files'); setReset(reset + 1) }}>Reset</button>
         <button onClick={() => setExpanded(!expanded)}>{expanded ? 'Exit fullscreen' : 'Fullscreen'}</button>
       </div>
       <div className="sg-info">
@@ -77,14 +105,15 @@ export default function GraphCanvas({ graph }) {
         <span>{graph.cycleGroups.length} cycle groups · {graph.omittedInFullView?.unresolved ?? 0} unresolved</span>
       </div>
       <div className="sg-stage">
-        <ReactFlowProvider key={JSON.stringify([id, axis, reset, graph.commitSha])}>
+        {!graph.nodes.length ? <p role="status" className="sg-empty">No circular dependencies detected in this file graph.</p> :
+        <ReactFlowProvider key={JSON.stringify([id, axis, reset, graph.commitSha, mode, path, cycle, direction])}>
           <Board model={model} onFocus={select} expanded={expanded} />
-        </ReactFlowProvider>
+        </ReactFlowProvider>}
       </div>
       <div className="sg-info">
-        {current ? <span>Direct links · <b>{current.qualifiedName}</b> · Line {current.startLine} · {current.incoming} in / {current.outgoing} out</span>
+        {current ? <span>Direct links · <b>{current.qualifiedName}</b> · Line {current.startLine} · {index && 'Full graph: '}{current.incoming} in / {current.outgoing} out</span>
           : <span>Click a node for direct links. Drag to move it. Scroll to zoom.</span>}
-        <span>Canvas limit: 100 nodes / 180 links. Search covers all nodes.</span>
+        <span>Canvas limit: 100 nodes / 180 links. {index ? 'Search covers this view.' : 'Search covers all nodes.'}</span>
       </div>
     </div>
   )
