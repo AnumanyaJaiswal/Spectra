@@ -15,7 +15,7 @@ export const kinds = {
   inheritance: ['EXTENDS', 'IMPLEMENTS'],
 } satisfies Record<string, CodeRelationship['kind'][]>;
 export type View = keyof typeof kinds;
-export type Focus = { id: string; depth: number; direction: 'in' | 'out' };
+export type Focus = { id: string; depth: number; direction: 'in' | 'out' | 'both' };
 type SymbolRow = Pick<
   CodeSymbol,
   'id' | 'fileId' | 'qualifiedName' | 'kind' | 'startLine'
@@ -126,16 +126,22 @@ export function buildGraph(
       !Number.isInteger(focus.depth) ||
       focus.depth < 0 ||
       focus.depth > 10 ||
-      !['in', 'out'].includes(focus.direction)
+      !['in', 'out', 'both'].includes(focus.direction)
     )
-      throw new Error('Expected depth 0..10 and in or out');
+      throw new Error('Expected depth 0..10 and in, out or both');
+    const ids = nodes.map((n) => n.id);
     const keep = neighborhood(
-      nodes.map((n) => n.id),
+      ids,
       edges,
       focus.id,
       focus.depth,
       focus.direction === 'in',
     );
+    // Union upstream and downstream paths without switching direction mid-path.
+    if (focus.direction === 'both') {
+      for (const id of neighborhood(ids, edges, focus.id, focus.depth, true))
+        keep.add(id);
+    }
     nodes = nodes.filter((n) => keep.has(n.id));
     edges = edges.filter((e) => keep.has(e.source) && keep.has(e.target));
   }

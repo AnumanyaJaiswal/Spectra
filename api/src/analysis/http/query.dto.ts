@@ -40,6 +40,6 @@ export class GraphQuery {
   @IsOptional() @IsIn(['files', 'calls', 'inheritance']) view: View = 'files';
   @IsOptional() @IsUUID() focus?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(10) depth = 2;
-  @IsOptional() @IsIn(['in', 'out']) direction: 'in' | 'out' = 'out';
-  @IsOptional() @IsIn(['json', 'mermaid']) format: 'json' | 'mermaid' = 'json';
+  @IsOptional() @IsIn(['in', 'out', 'both']) direction: 'in' | 'out' | 'both' = 'out';
+  @IsOptional() @IsIn(['json', 'mermaid', 'summary']) format: 'json' | 'mermaid' | 'summary' = 'json';
 }

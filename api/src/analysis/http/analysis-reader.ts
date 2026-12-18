@@ -10,6 +10,7 @@ import {
 import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { GraphService } from '../graph/graph.service.js';
+import { summarizeGraph } from '../graph/summary.js';
 import { mermaid } from '../graph/mermaid.js';
 import { readRoutes } from '../routes/read-routes.js';
 import { leaseMs } from '../persistence/snapshot-analysis.service.js';
@@ -181,6 +182,7 @@ export class AnalysisReader {
             }
           : undefined,
       );
+      if (q.format === 'summary') return summarizeGraph(graph);
       if (q.format === 'mermaid')
         return {
           analysisId: id,
