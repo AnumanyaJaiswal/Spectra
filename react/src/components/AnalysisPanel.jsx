@@ -2,11 +2,12 @@ import { lazy, Suspense, useState } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { staticApi } from '../api/analysis'
 
+const ApiFlow = lazy(() => import('../features/graphs/ApiFlow'))
 const GraphCanvas = lazy(() => import('../features/graphs/GraphCanvas'))
 
 const button =
   'rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium hover:bg-blue-50 disabled:opacity-50'
-const tabs = ['summary', 'symbols', 'relationships', 'routes', 'graph']
+const tabs = ['summary', 'symbols', 'relationships', 'routes', 'API flow', 'graph']
 
 export default function AnalysisPanel({ repoId, analysisId }) {
   const api = staticApi(repoId, analysisId)
@@ -158,9 +159,10 @@ function Report({ api, scope, tab }) {
     : tab === 'graph'
       ? { view }
       : {}
+  const reportName = tab === 'API flow' ? 'routes' : tab
   const report = useQuery({
-    queryKey: [...scope, tab, params],
-    queryFn: ({ signal }) => api.report(tab, params, signal),
+    queryKey: [...scope, reportName, params],
+    queryFn: ({ signal }) => api.report(reportName, params, signal),
     retry: false,
   })
   const data = report.data
@@ -206,7 +208,11 @@ function Report({ api, scope, tab }) {
           </button>
         </p>
       )}
-      {data && (tab === 'graph' ? (
+      {data && (tab === 'API flow' ? (
+        <Suspense fallback={<p role="status">Loading API flow…</p>}>
+          <ApiFlow key={JSON.stringify(scope)} report={data} api={api} scope={scope} />
+        </Suspense>
+      ) : tab === 'graph' ? (
         <>
           <Suspense fallback={<p role="status">Loading canvas…</p>}>
             <GraphCanvas key={JSON.stringify([...scope, view])} graph={data} />

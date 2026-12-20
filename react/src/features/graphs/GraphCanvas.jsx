@@ -41,17 +41,19 @@ function Board({ model, onFocus, expanded }) {
   )
 }
 
-export default function GraphCanvas({ graph: source }) {
+export default function GraphCanvas({ graph: source, entryId = '' }) {
   const [mode, setMode] = useState('files')
   const [path, setPath] = useState('')
   const [cycle, setCycle] = useState('')
-  const [direction, setDirection] = useState('both')
-  const [depth, setDepth] = useState(1)
+  const initialDirection = entryId ? 'out' : 'both'
+  const initialDepth = entryId ? 2 : 1
+  const [direction, setDirection] = useState(initialDirection)
+  const [depth, setDepth] = useState(initialDepth)
   const calls = useMemo(() => source.view === 'calls' ? callIndex(source) : null, [source])
   const index = useMemo(() => source.view === 'files' ? fileIndex(source) : null, [source])
   const graph = useMemo(() => index ? fileView(source, index, mode, path, cycle) : source,
     [source, index, mode, path, cycle])
-  const [focus, setFocus] = useState('')
+  const [focus, setFocus] = useState(entryId)
   const [term, setTerm] = useState('')
   const [axis, setAxis] = useState('LR')
   const [expanded, setExpanded] = useState(false)
@@ -73,9 +75,9 @@ export default function GraphCanvas({ graph: source }) {
     setMode(next)
     setPath(folder)
     setCycle(group)
-    setFocus('')
+    setFocus(entryId)
     setTerm('')
-    setDirection('both')
+    setDirection(initialDirection)
   }
   function select(value) {
     if (index && value && mode === 'folders') {
@@ -91,6 +93,7 @@ export default function GraphCanvas({ graph: source }) {
   return (
     <div className={'sg-shell' + (expanded ? ' sg-expanded' : '')}>
       {index && <FileTools {...{ index, source, mode, change, path, cycle, current, direction, setDirection }} />}
+      {entryId && current?.id !== entryId && <div className="sg-info">Exploring another symbol. Reset to handler to return to the route.</div>}
       {calls && <CallTools index={calls} {...{ current, model, direction, setDirection, depth, setDepth, select }} />}
       <div className="sg-bar">
         <div className="sg-search">
@@ -105,7 +108,7 @@ export default function GraphCanvas({ graph: source }) {
           </div>}
         </div>
         <button onClick={() => setAxis(axis === 'LR' ? 'TB' : 'LR')}>{axis === 'LR' ? 'Arrange vertically' : 'Arrange horizontally'}</button>
-        <button onClick={() => { change('files'); setDepth(1); setReset(reset + 1) }}>Reset</button>
+        <button onClick={() => { change('files'); setDepth(initialDepth); setReset(reset + 1) }}>{entryId ? 'Reset to handler' : 'Reset'}</button>
         <button onClick={() => setExpanded(!expanded)}>{expanded ? 'Exit fullscreen' : 'Fullscreen'}</button>
       </div>
       <div className="sg-info">
