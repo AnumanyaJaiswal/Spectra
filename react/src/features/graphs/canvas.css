@@ -30,3 +30,10 @@
 .sg-key b:last-of-type{color:#be123c}
 .sg-card[data-cycle=true]{border:2px solid #be123c;background:#fff1f2}
 .sg-empty{padding:48px 16px;text-align:center}
+.sg-calls{overflow-wrap:anywhere;font-size:13px}
+.sg-calls .sg-options,.sg-calls details{margin-top:8px}
+.sg-calls details{max-height:165px;overflow:auto}
+.sg-calls summary,.sg-calls button{cursor:pointer}
+.sg-calls details button{color:#075985;text-decoration:underline;text-align:left;overflow-wrap:anywhere}
+.sg-calls details div{padding:6px 0;border-bottom:1px solid #dae3ed}
+.sg-results small{display:block;color:#475569}

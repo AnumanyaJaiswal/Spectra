@@ -142,7 +142,7 @@ function Reports({ api, scope, summary }) {
     </>
   )
 }
-
+// selected analysis tab ka data load karke UI mein dikhata hai.
 function Report({ api, scope, tab }) {
   const [search, setSearch] = useState('')
   const [view, setView] = useState('files')
@@ -209,7 +209,7 @@ function Report({ api, scope, tab }) {
       {data && (tab === 'graph' ? (
         <>
           <Suspense fallback={<p role="status">Loading canvas…</p>}>
-            <GraphCanvas key={view} graph={data} />
+            <GraphCanvas key={JSON.stringify([...scope, view])} graph={data} />
           </Suspense>
           <details>
             <summary className="cursor-pointer py-2 font-medium">Relationship list</summary>

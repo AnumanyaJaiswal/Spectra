@@ -4,7 +4,11 @@ import '@xyflow/react/dist/style.css'
 import { layout } from './utils/layout'
 import FileTools from './FileTools'
 import { fileIndex, fileView, fileLayout } from './utils/fileView'
+import CallTools, { RecursiveEdge } from './CallTools'
+import { callIndex, callLayout } from './utils/callView'
 import './canvas.css'
+
+const edgeTypes = { recursive: RecursiveEdge }
 
 function SymbolCard({ data }) {
   return (
@@ -27,7 +31,7 @@ function Board({ model, onFocus, expanded }) {
   }, [expanded, fitView])
   return (
     <ReactFlow nodes={nodes} edges={model.edges} onNodesChange={onNodesChange}
-      nodeTypes={nodeTypes} nodesConnectable={false} deleteKeyCode={null}
+      edgeTypes={edgeTypes} nodeTypes={nodeTypes} nodesConnectable={false} deleteKeyCode={null}
       onNodeClick={(_, n) => onFocus(n.id)} fitView minZoom={0.02} maxZoom={2}
       fitViewOptions={{ padding: 0.15, maxZoom: 1.1 }}>
       <Background gap={20} color="#c6d1df" />
@@ -42,6 +46,8 @@ export default function GraphCanvas({ graph: source }) {
   const [path, setPath] = useState('')
   const [cycle, setCycle] = useState('')
   const [direction, setDirection] = useState('both')
+  const [depth, setDepth] = useState(1)
+  const calls = useMemo(() => source.view === 'calls' ? callIndex(source) : null, [source])
   const index = useMemo(() => source.view === 'files' ? fileIndex(source) : null, [source])
   const graph = useMemo(() => index ? fileView(source, index, mode, path, cycle) : source,
     [source, index, mode, path, cycle])
@@ -53,9 +59,10 @@ export default function GraphCanvas({ graph: source }) {
   const current = graph.nodes.find(n => n.id === focus)
   const id = current?.id || ''
   const model = useMemo(() => index ? fileLayout(graph, index, id, axis, direction)
-    : layout(graph, id, axis), [graph, index, id, axis, direction])
+    : calls ? callLayout(graph, calls, id, axis, direction, depth)
+    : layout(graph, id, axis), [graph, index, id, axis, direction, calls, depth])
   const matches = term.trim() ? graph.nodes.filter(n =>
-    n.qualifiedName.toLowerCase().includes(term.trim().toLowerCase())).slice(0, 10) : []
+    (calls ? [n.qualifiedName, n.filePath, n.id].join(' ') : n.qualifiedName).toLowerCase().includes(term.trim().toLowerCase())).slice(0, 10) : []
   useEffect(() => {
     if (!expanded) return
     const exit = e => { if (e.key === 'Escape') setExpanded(false) }
@@ -76,7 +83,7 @@ export default function GraphCanvas({ graph: source }) {
       return
     }
     if (index && path) setPath('')
-    setDirection('both')
+    if (!calls) setDirection('both')
     setFocus(value)
     setTerm('')
   }
@@ -84,6 +91,7 @@ export default function GraphCanvas({ graph: source }) {
   return (
     <div className={'sg-shell' + (expanded ? ' sg-expanded' : '')}>
       {index && <FileTools {...{ index, source, mode, change, path, cycle, current, direction, setDirection }} />}
+      {calls && <CallTools index={calls} {...{ current, model, direction, setDirection, depth, setDepth, select }} />}
       <div className="sg-bar">
         <div className="sg-search">
           <input aria-label="Find graph node" placeholder="Find a file or symbol…" value={term}
@@ -93,11 +101,11 @@ export default function GraphCanvas({ graph: source }) {
               if (e.key === 'Escape') setTerm('')
             }} />
           {term.trim() && <div className="sg-results">
-            {matches.length ? matches.map(n => <button key={n.id} onClick={() => select(n.id)}>{n.qualifiedName}</button>) : 'No matches'}
+            {matches.length ? matches.map(n => <button key={n.id} onClick={() => select(n.id)}>{n.qualifiedName}{calls && <small>{n.filePath} · Line {n.startLine} · {n.id}</small>}</button>) : 'No matches'}
           </div>}
         </div>
         <button onClick={() => setAxis(axis === 'LR' ? 'TB' : 'LR')}>{axis === 'LR' ? 'Arrange vertically' : 'Arrange horizontally'}</button>
-        <button onClick={() => { change('files'); setReset(reset + 1) }}>Reset</button>
+        <button onClick={() => { change('files'); setDepth(1); setReset(reset + 1) }}>Reset</button>
         <button onClick={() => setExpanded(!expanded)}>{expanded ? 'Exit fullscreen' : 'Fullscreen'}</button>
       </div>
       <div className="sg-info">
@@ -106,12 +114,12 @@ export default function GraphCanvas({ graph: source }) {
       </div>
       <div className="sg-stage">
         {!graph.nodes.length ? <p role="status" className="sg-empty">No circular dependencies detected in this file graph.</p> :
-        <ReactFlowProvider key={JSON.stringify([id, axis, reset, graph.commitSha, mode, path, cycle, direction])}>
+        <ReactFlowProvider key={JSON.stringify([id, axis, reset, graph.commitSha, mode, path, cycle, direction, depth])}>
           <Board model={model} onFocus={select} expanded={expanded} />
         </ReactFlowProvider>}
       </div>
       <div className="sg-info">
-        {current ? <span>Direct links · <b>{current.qualifiedName}</b> · Line {current.startLine} · {index && 'Full graph: '}{current.incoming} in / {current.outgoing} out</span>
+        {calls ? <span>Possible calls · Card counts and graph totals cover the full snapshot.</span> : current ? <span>Direct links · <b>{current.qualifiedName}</b> · Line {current.startLine} · {index && 'Full graph: '}{current.incoming} in / {current.outgoing} out</span>
           : <span>Click a node for direct links. Drag to move it. Scroll to zoom.</span>}
         <span>Canvas limit: 100 nodes / 180 links. {index ? 'Search covers this view.' : 'Search covers all nodes.'}</span>
       </div>
