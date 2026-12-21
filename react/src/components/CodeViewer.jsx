@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react'
+import { reveal, validRange } from '../features/graphs/utils/sourceJump'
 import Editor from '@monaco-editor/react'
 import { useQuery } from '@tanstack/react-query'
 import { getFile } from '../api/repositories'
@@ -16,7 +18,18 @@ function languageFor(path) {
   return languages[name.split('.').at(-1)] || 'plaintext'
 }
 
-export default function CodeViewer({ repoId, analysisId, file }) {
+export default function CodeViewer({ repoId, analysisId, file, commitSha, jump }) {
+  const editor = useRef(null)
+  useEffect(() => {
+    if (jump && editor.current) reveal(editor.current, jump)
+  }, [jump])
+  function mounted(instance) {
+    editor.current = instance
+    instance.onDidDispose(() => {
+      if (editor.current === instance) editor.current = null
+    })
+    if (jump) reveal(instance, jump)
+  }
   const canPreview = file?.type === 'blob' && !file.skipReason
 
   const source = useQuery({
@@ -47,10 +60,19 @@ export default function CodeViewer({ repoId, analysisId, file }) {
       )
     }
 
+    if (source.data.id !== file.id || source.data.path !== file.path ||
+        (commitSha && source.data.commitSha !== commitSha))
+      return <p role="alert">File does not match this snapshot.</p>
+    if (typeof source.data.content !== 'string') return <p role="alert">Text preview unavailable.</p>
     if (source.data.content === '') return <p>This file is empty.</p>
+
+    if (jump && !validRange(jump.start, jump.end, source.data.content.split(/\r\n|\r|\n/).length))
+      return <p role="alert">Recorded range exceeds this file. Check the snapshot.</p>
 
     return (
       <Editor
+        key={file.id}
+        onMount={mounted}
         height="60vh"
         path={`${analysisId}/${file.path}`}
         language={languageFor(file.path)}

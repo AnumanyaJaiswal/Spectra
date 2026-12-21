@@ -1,5 +1,6 @@
+import { SourceContext } from './sourceContext'
 import { useTrail } from './useTrail'
-import { useMemo, useState } from 'react'
+import { useContext, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import GraphCanvas from './GraphCanvas'
 import { entryProblem, matchingRoutes } from './utils/routeFlow.js'
@@ -42,6 +43,7 @@ export default function ApiFlow({ report, api, scope }) {
 }
 
 function RouteDetails({ route: r, report, scope, api, repoId, analysisId, trail }) {
+  const open = useContext(SourceContext)
   const params = { view: 'calls' }
   const graph = useQuery({
     queryKey: [...scope, 'graph', params],
@@ -56,6 +58,9 @@ function RouteDetails({ route: r, report, scope, api, repoId, analysisId, trail 
       <h3 className="font-semibold">{r.method} {r.path ?? '(dynamic path)'} → {r.controller && r.controller + '.'}{r.handler || 'Unknown handler'}</h3>
       <p>{r.framework} · {r.scope} · {r.file}:{r.line}</p>
       {r.scope === 'ROUTER' && <p>Router-relative path. A mount prefix may apply.</p>}
+      {open && r.line && <button className={field} onClick={e => open({
+        repositoryId: repoId, analysisId, path: r.file, kind: 'Route', start: r.line, end: r.line,
+      }, e.currentTarget)}>Open route · L{r.line}</button>}
       <p>Parameters · {list(r.parameters)}</p>
       <p>Middleware · {list(r.middleware)}</p>
       <p>Decorators · {list(r.decorators)}</p>

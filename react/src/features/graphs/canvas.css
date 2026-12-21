@@ -54,3 +54,10 @@
 .sg-groups ul{margin-top:8px}
 .sg-unresolved{padding:8px 16px}
 @media(max-width:570px){.sg-inspect{margin:0 8px 8px}.sg-evidence{padding:10px}.sg-groups{grid-template-columns:1fr 1fr;gap:6px}.sg-groups details{padding:8px}}
+.sg-source,.sg-source [role=group]{display:flex;align-items:center;flex-wrap:wrap;gap:8px;overflow-wrap:anywhere}
+.sg-source{background:#f4f8fd;border-block:1px solid #dae5f1;padding:10px 16px;font-size:13px}
+.sg-source [role=group]{width:100%}
+.sg-source button,.sg-source select{padding:7px 10px;border-radius:7px;border:1px solid #b6cbe1;background:white;max-width:100%;min-width:0;cursor:pointer}
+.sg-source button{font-weight:600;color:#15539c}
+.sg-source button:hover,.sg-source button:focus-visible{background:#deedff}
+.sg-source select{flex:1 1 250px}

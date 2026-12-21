@@ -20,13 +20,13 @@ function EvidenceList({ title, rows, children }) {
 }
 
 function Evidence({ node, entries, openFile, close }) {
-  function source(path) {
+  function source(path, line = 1, kind = 'File', label = path) {
     const file = entries.get(path)
     if (!file || file.skipReason) return <span>{path} (preview unavailable)</span>
-    return <button className="text-left text-blue-800 underline" onClick={() => {
+    return <button className="text-left text-blue-800 underline" onClick={event => {
       close()
-      openFile(file)
-    }}>{path}</button>
+      openFile(file, line, kind, event.currentTarget)
+    }}>{label}</button>
   }
   return <div className="sg-evidence">
     <header><strong>{node.qualifiedName}</strong>
@@ -40,10 +40,10 @@ function Evidence({ node, entries, openFile, close }) {
       {f => <>{f.label} · {source(f.path)}</>}
     </EvidenceList>
     <EvidenceList title="Routes" rows={node.routes}>
-      {r => <>{r.method} {r.path ?? '(dynamic)'} · {r.scope} · {r.handler} · {source(r.file)}:{r.line}</>}
+      {r => <>{r.method} {r.path ?? '(dynamic)'} · {r.scope} · {r.handler} · {source(r.file, r.line, 'Route')}:{r.line}</>}
     </EvidenceList>
     <EvidenceList title="File relationships" rows={node.relations}>
-      {r => <>{source(r.from)} → {source(r.to)} · {r.kind} ×{r.count} {r.lines?.length ? '· Source lines ' + r.lines.join(', ') : ''}</>}
+      {r => <>{source(r.from)} → {source(r.to)} · {r.kind} ×{r.count} {r.lines?.map(line => <span key={line}> {source(r.from, line, 'Reference', 'L' + line)}</span>)}</>}
     </EvidenceList>
     <EvidenceList title="Graph files" rows={node.files}>{source}</EvidenceList></div>
   </div>

@@ -1,3 +1,5 @@
+import { SourceContext } from '../features/graphs/sourceContext'
+import { resolveJump } from '../features/graphs/utils/sourceJump'
 import AnalysisPanel from '../components/AnalysisPanel'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -22,7 +24,14 @@ function uniqueNames(values) {
 }
 
 export default function ExplorerPage({ repoId, analysisId }) {
+  return <Snapshot key={JSON.stringify([repoId, analysisId])} {...{ repoId, analysisId }} />
+}
+
+function Snapshot({ repoId, analysisId }) {
   const viewer = useRef(null)
+  const analysis = useRef(null)
+  const origin = useRef(null)
+  const [jump, setJump] = useState(null)
   const [selectedFile, setSelectedFile] = useState(null)
 
   const overview = useQuery({
@@ -56,6 +65,27 @@ export default function ExplorerPage({ repoId, analysisId }) {
   const frameworks = uniqueNames(
     packages.flatMap((pkg) => pkg.frameworks.map((framework) => framework.name)),
   )
+  const commitSha = overview.data?.analysis?.commitSha
+  function openSource(target, button) {
+    const result = tree.isSuccess ? resolveJump(target, repoId, analysisId, tree.data, commitSha)
+      : { error: tree.isPending ? 'File tree is loading. Try again shortly.' : 'File tree unavailable. Retry the file tree.' }
+    origin.current = button || document.activeElement
+    setJump({ ...target, error: result.error })
+    setSelectedFile(result.file || null)
+    requestAnimationFrame(() => {
+      viewer.current?.focus({ preventScroll: true })
+      viewer.current?.scrollIntoView({ block: 'start' })
+    })
+  }
+  function back() {
+    const target = origin.current?.isConnected ? origin.current : analysis.current
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'center' })
+  }
+  function openFile(file, line = 1, kind = 'File', button) {
+    openSource({ repositoryId: repoId, analysisId, fileId: file.id, path: file.path,
+      start: line, end: line, kind }, button)
+  }
   const fileCount = entries.filter((entry) => entry.type === 'blob').length
 
   return (
@@ -86,11 +116,11 @@ export default function ExplorerPage({ repoId, analysisId }) {
           </div>
         )}
       </header>
-      {overview.isSuccess && <AnalysisPanel repoId={repoId} analysisId={analysisId}
-        evidence={{ scan, entries, openFile(file) {
-          setSelectedFile(file)
-          viewer.current?.scrollIntoView({ block: 'start' })
-        } }} />}
+      {overview.isSuccess && <div ref={analysis} tabIndex={-1}>
+        <SourceContext.Provider value={openSource}>
+          <AnalysisPanel repoId={repoId} analysisId={analysisId} evidence={{ scan, entries, openFile }} />
+        </SourceContext.Provider>
+      </div>}
 
       <div className="grid items-start gap-4 md:grid-cols-[minmax(220px,30%)_minmax(0,1fr)]">
         {tree.isPending && <p>Loading file tree…</p>}
@@ -99,11 +129,18 @@ export default function ExplorerPage({ repoId, analysisId }) {
           <FileExplorer
             entries={entries}
             selectedId={selectedFile?.id}
-            onSelect={setSelectedFile}
+            onSelect={file => { setJump(null); setSelectedFile(file) }}
           />
         )}
 
-        <div ref={viewer} className="min-w-0"><CodeViewer repoId={repoId} analysisId={analysisId} file={selectedFile} /></div>
+        <div ref={viewer} tabIndex={-1} className="min-w-0">
+          {jump && <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-100 p-3 text-sm">
+            <button className="rounded border bg-white px-3 py-2" onClick={back}>← Back to graph</button>
+            {!jump.error && <strong>{jump.kind} · L{jump.start}{jump.end !== jump.start && '–' + jump.end}</strong>}
+          </div>}
+          {jump?.error ? <p role="alert">{jump.error}</p> :
+            <CodeViewer {...{ repoId, analysisId, commitSha, jump }} file={selectedFile} />}
+        </div>
       </div>
     </main>
   )

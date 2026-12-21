@@ -1,3 +1,4 @@
+import SourceLinks from './SourceLinks'
 import { useTrail } from './useTrail'
 import { useFocusedNames } from './useFocusedNames'
 import { Unresolved } from './Unresolved'
@@ -25,7 +26,7 @@ function SymbolCard({ data }) {
 }
 const nodeTypes = { symbol: SymbolCard }
 
-function Board({ model, onFocus, expanded }) {
+function Board({ model, onFocus, expanded, onEdge }) {
   const [positions, , onNodesChange] = useNodesState(model.nodes)
   const nodes = useMemo(() => positions.map((n,i) => ({ ...n, data: model.nodes[i].data })), [positions, model])
   const { fitView } = useReactFlow()
@@ -36,6 +37,7 @@ function Board({ model, onFocus, expanded }) {
   return (
     <ReactFlow nodes={nodes} edges={model.edges} onNodesChange={onNodesChange}
       edgeTypes={edgeTypes} nodeTypes={nodeTypes} nodesConnectable={false} deleteKeyCode={null}
+      onEdgeClick={onEdge ? (_, edge) => onEdge(edge.id) : undefined}
       onNodeClick={(_, n) => onFocus(n.id)} fitView minZoom={0.02} maxZoom={2}
       fitViewOptions={{ padding: 0.15, maxZoom: 1.1 }}>
       <Background gap={20} color="#c6d1df" />
@@ -53,6 +55,7 @@ export default function GraphCanvas({ graph: raw, trail, scan, entryId = '', Evi
   const panel = nav.state.panel || initial
   const { mode, path, cycle, focus, axis, direction, depth } = panel
   function move(patch) {
+    choose('')
     const next = { ...panel, ...patch }
     if (Object.keys(next).some(k => next[k] !== panel[k])) nav.push({ ...nav.state, panel: next })
   }
@@ -65,6 +68,7 @@ export default function GraphCanvas({ graph: raw, trail, scan, entryId = '', Evi
   const index = useMemo(() => source.view === 'files' ? fileIndex(source) : null, [source])
   const graph = useMemo(() => index ? fileView(source, index, mode, path, cycle) : source,
     [source, index, mode, path, cycle])
+  const [edgeId, choose] = useState('')
   const [term, setTerm] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [reset, setReset] = useState(0)
@@ -105,7 +109,7 @@ export default function GraphCanvas({ graph: raw, trail, scan, entryId = '', Evi
       {calls && <CallTools names={names} index={calls} {...{ current, model, direction, setDirection, depth, setDepth, select }} />}
       {calls && id && graph.omittedInFullView?.unresolved > 0 && <Unresolved graph={graph} id={id} />}
       <div className="sg-bar">
-        <button disabled={!nav.canBack} onClick={() => { nav.back(); setTerm('') }}>← Back</button>
+        <button disabled={!nav.canBack} onClick={() => { choose(''); nav.back(); setTerm('') }}>← Back</button>
         <div className="sg-search">
           <input aria-label="Find graph node" placeholder={EvidencePanel ? "Find a package or folder…" : "Find a file or symbol…"} value={term}
             onChange={e => setTerm(e.target.value)}
@@ -118,7 +122,7 @@ export default function GraphCanvas({ graph: raw, trail, scan, entryId = '', Evi
           </div>}
         </div>
         <button onClick={() => move({ axis: axis === 'LR' ? 'TB' : 'LR' })}>{axis === 'LR' ? 'Arrange vertically' : 'Arrange horizontally'}</button>
-        <button onClick={() => { nav.clear({ ...nav.state, panel: initial }); setTerm(''); setReset(reset + 1) }}>{entryId ? 'Reset to handler' : 'Reset'}</button>
+        <button onClick={() => { choose(''); nav.clear({ ...nav.state, panel: initial }); setTerm(''); setReset(reset + 1) }}>{entryId ? 'Reset to handler' : 'Reset'}</button>
         <button onClick={() => setExpanded(!expanded)}>{expanded ? 'Exit fullscreen' : 'Fullscreen'}</button>
       </div>
       <div className="sg-info">
@@ -126,10 +130,12 @@ export default function GraphCanvas({ graph: raw, trail, scan, entryId = '', Evi
         {EvidencePanel ? <span>Arrows follow recorded file relationships</span> : <span>{graph.cycleGroups.length} cycle groups · {graph.omittedInFullView?.unresolved ?? 0} unresolved</span>}
       </div>
       {EvidencePanel && <EvidencePanel {...evidenceProps} node={current} select={select} close={() => setExpanded(false)} />}
+      {!EvidencePanel && mode !== 'folders' && <SourceLinks {...{ graph, model, current, edgeId, choose }}
+        close={() => setExpanded(false)} />}
       <div className="sg-stage">
         {!graph.nodes.length ? <p role="status" className="sg-empty">No circular dependencies detected in this file graph.</p> :
         <ReactFlowProvider key={JSON.stringify([id, axis, reset, graph.commitSha, mode, path, cycle, direction, depth])}>
-          <Board model={model} onFocus={select} expanded={expanded} />
+          <Board onEdge={!EvidencePanel && mode !== 'folders' ? choose : undefined} model={model} onFocus={select} expanded={expanded} />
         </ReactFlowProvider>}
       </div>
       <div className="sg-info">
