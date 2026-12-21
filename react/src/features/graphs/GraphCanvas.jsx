@@ -41,7 +41,7 @@ function Board({ model, onFocus, expanded }) {
   )
 }
 
-export default function GraphCanvas({ graph: source, entryId = '' }) {
+export default function GraphCanvas({ graph: source, entryId = '', EvidencePanel, evidenceProps }) {
   const [mode, setMode] = useState('files')
   const [path, setPath] = useState('')
   const [cycle, setCycle] = useState('')
@@ -97,7 +97,7 @@ export default function GraphCanvas({ graph: source, entryId = '' }) {
       {calls && <CallTools index={calls} {...{ current, model, direction, setDirection, depth, setDepth, select }} />}
       <div className="sg-bar">
         <div className="sg-search">
-          <input aria-label="Find graph node" placeholder="Find a file or symbol…" value={term}
+          <input aria-label="Find graph node" placeholder={EvidencePanel ? "Find a package or folder…" : "Find a file or symbol…"} value={term}
             onChange={e => setTerm(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter' && matches.length) select(matches[0].id)
@@ -113,8 +113,9 @@ export default function GraphCanvas({ graph: source, entryId = '' }) {
       </div>
       <div className="sg-info">
         <b>{model.nodes.length}/{graph.nodes.length} nodes · {model.edges.length}/{graph.edges.length} links</b>
-        <span>{graph.cycleGroups.length} cycle groups · {graph.omittedInFullView?.unresolved ?? 0} unresolved</span>
+        {EvidencePanel ? <span>Arrows follow recorded file relationships</span> : <span>{graph.cycleGroups.length} cycle groups · {graph.omittedInFullView?.unresolved ?? 0} unresolved</span>}
       </div>
+      {EvidencePanel && <EvidencePanel {...evidenceProps} node={current} select={select} close={() => setExpanded(false)} />}
       <div className="sg-stage">
         {!graph.nodes.length ? <p role="status" className="sg-empty">No circular dependencies detected in this file graph.</p> :
         <ReactFlowProvider key={JSON.stringify([id, axis, reset, graph.commitSha, mode, path, cycle, direction, depth])}>
@@ -122,7 +123,7 @@ export default function GraphCanvas({ graph: source, entryId = '' }) {
         </ReactFlowProvider>}
       </div>
       <div className="sg-info">
-        {calls ? <span>Possible calls · Card counts and graph totals cover the full snapshot.</span> : current ? <span>Direct links · <b>{current.qualifiedName}</b> · Line {current.startLine} · {index && 'Full graph: '}{current.incoming} in / {current.outgoing} out</span>
+        {EvidencePanel ? <span>Select a node for supporting files and links.</span> : calls ? <span>Possible calls · Card counts and graph totals cover the full snapshot.</span> : current ? <span>Direct links · <b>{current.qualifiedName}</b> · Line {current.startLine} · {index && 'Full graph: '}{current.incoming} in / {current.outgoing} out</span>
           : <span>Click a node for direct links. Drag to move it. Scroll to zoom.</span>}
         <span>Canvas limit: 100 nodes / 180 links. {index ? 'Search covers this view.' : 'Search covers all nodes.'}</span>
       </div>

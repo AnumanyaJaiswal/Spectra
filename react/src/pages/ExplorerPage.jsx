@@ -1,5 +1,5 @@
 import AnalysisPanel from '../components/AnalysisPanel'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { getOverview, getTree, loadScan } from '../api/repositories'
@@ -22,6 +22,7 @@ function uniqueNames(values) {
 }
 
 export default function ExplorerPage({ repoId, analysisId }) {
+  const viewer = useRef(null)
   const [selectedFile, setSelectedFile] = useState(null)
 
   const overview = useQuery({
@@ -85,7 +86,11 @@ export default function ExplorerPage({ repoId, analysisId }) {
           </div>
         )}
       </header>
-      {overview.isSuccess && <AnalysisPanel repoId={repoId} analysisId={analysisId} />}
+      {overview.isSuccess && <AnalysisPanel repoId={repoId} analysisId={analysisId}
+        evidence={{ scan, entries, openFile(file) {
+          setSelectedFile(file)
+          viewer.current?.scrollIntoView({ block: 'start' })
+        } }} />}
 
       <div className="grid items-start gap-4 md:grid-cols-[minmax(220px,30%)_minmax(0,1fr)]">
         {tree.isPending && <p>Loading file tree…</p>}
@@ -98,7 +103,7 @@ export default function ExplorerPage({ repoId, analysisId }) {
           />
         )}
 
-        <CodeViewer repoId={repoId} analysisId={analysisId} file={selectedFile} />
+        <div ref={viewer} className="min-w-0"><CodeViewer repoId={repoId} analysisId={analysisId} file={selectedFile} /></div>
       </div>
     </main>
   )

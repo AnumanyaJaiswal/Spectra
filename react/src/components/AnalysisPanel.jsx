@@ -2,14 +2,15 @@ import { lazy, Suspense, useState } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { staticApi } from '../api/analysis'
 
+const Architecture = lazy(() => import('../features/graphs/Architecture'))
 const ApiFlow = lazy(() => import('../features/graphs/ApiFlow'))
 const GraphCanvas = lazy(() => import('../features/graphs/GraphCanvas'))
 
 const button =
   'rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium hover:bg-blue-50 disabled:opacity-50'
-const tabs = ['summary', 'symbols', 'relationships', 'routes', 'API flow', 'graph']
+const tabs = ['summary', 'symbols', 'relationships', 'routes', 'API flow', 'graph', 'architecture']
 
-export default function AnalysisPanel({ repoId, analysisId }) {
+export default function AnalysisPanel({ repoId, analysisId, evidence }) {
   const api = staticApi(repoId, analysisId)
   const key = ['static', repoId, analysisId]
   const status = useQuery({
@@ -84,6 +85,7 @@ export default function AnalysisPanel({ repoId, analysisId }) {
           key={data.completedAt}
           api={api}
           scope={[...key, data.completedAt]}
+          evidence={evidence}
           summary={data.summary || {}}
         />
       )}
@@ -91,7 +93,7 @@ export default function AnalysisPanel({ repoId, analysisId }) {
   )
 }
 
-function Reports({ api, scope, summary }) {
+function Reports({ api, scope, summary, evidence }) {
   const [tab, setTab] = useState('summary')
   return (
     <>
@@ -137,6 +139,10 @@ function Reports({ api, scope, summary }) {
             </div>
           ))}
         </dl>
+      ) : tab === 'architecture' ? (
+        <Suspense fallback={<p role="status">Loading architecture…</p>}>
+          <Architecture key={JSON.stringify(scope)} api={api} scope={scope} {...evidence} />
+        </Suspense>
       ) : (
         <Report key={tab} api={api} scope={scope} tab={tab} />
       )}

@@ -49,7 +49,7 @@ function RouteDetails({ route: r, report, scope, api, repoId, analysisId }) {
   const direct = r.handlerId ? report.callsByHandler?.[r.handlerId] ?? [] : []
   const problem = entryProblem(graph.data, r, repoId, analysisId)
   return <>
-    <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm [overflow-wrap:anywhere]">
+    <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm [wrap:anywhere]">
       <h3 className="font-semibold">{r.method} {r.path ?? '(dynamic path)'} → {r.controller && r.controller + '.'}{r.handler || 'Unknown handler'}</h3>
       <p>{r.framework} · {r.scope} · {r.file}:{r.line}</p>
       {r.scope === 'ROUTER' && <p>Router-relative path. A mount prefix may apply.</p>}
