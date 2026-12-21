@@ -1,3 +1,6 @@
+import { useTrail } from './useTrail'
+import { useFocusedNames } from './useFocusedNames'
+import { Unresolved } from './Unresolved'
 import { useEffect, useMemo, useState } from 'react'
 import { ReactFlow, Background, Controls, MiniMap, Handle, Position, useNodesState, useReactFlow, ReactFlowProvider } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -12,7 +15,7 @@ const edgeTypes = { recursive: RecursiveEdge }
 
 function SymbolCard({ data }) {
   return (
-    <div className="sg-card" data-focus={data.focused} data-cycle={data.cyclic} title={data.qualifiedName}>
+    <div className="sg-card" data-focus={data.focused} data-cycle={data.cyclic} title={data.context || data.qualifiedName}>
       <Handle type="target" position={data.vertical ? Position.Top : Position.Left} />
       <div><span>{data.kind}</span> <small>↓ {data.incoming} · ↑ {data.outgoing}</small></div>
       <strong>{data.label}</strong>
@@ -23,7 +26,8 @@ function SymbolCard({ data }) {
 const nodeTypes = { symbol: SymbolCard }
 
 function Board({ model, onFocus, expanded }) {
-  const [nodes, , onNodesChange] = useNodesState(model.nodes)
+  const [positions, , onNodesChange] = useNodesState(model.nodes)
+  const nodes = useMemo(() => positions.map((n,i) => ({ ...n, data: model.nodes[i].data })), [positions, model])
   const { fitView } = useReactFlow()
   useEffect(() => {
     const timer = setTimeout(() => fitView({ padding: 0.15, maxZoom: 1.1 }), 100)
@@ -41,28 +45,35 @@ function Board({ model, onFocus, expanded }) {
   )
 }
 
-export default function GraphCanvas({ graph: source, entryId = '', EvidencePanel, evidenceProps }) {
-  const [mode, setMode] = useState('files')
-  const [path, setPath] = useState('')
-  const [cycle, setCycle] = useState('')
-  const initialDirection = entryId ? 'out' : 'both'
-  const initialDepth = entryId ? 2 : 1
-  const [direction, setDirection] = useState(initialDirection)
-  const [depth, setDepth] = useState(initialDepth)
+export default function GraphCanvas({ graph: raw, trail, scan, entryId = '', EvidencePanel, evidenceProps }) {
+  const local = useTrail({})
+  const nav = trail || local
+  const initial = { mode: 'files', path: '', cycle: '', focus: entryId, axis: 'LR',
+    direction: entryId ? 'out' : 'both', depth: entryId ? 2 : 1 }
+  const panel = nav.state.panel || initial
+  const { mode, path, cycle, focus, axis, direction, depth } = panel
+  function move(patch) {
+    const next = { ...panel, ...patch }
+    if (Object.keys(next).some(k => next[k] !== panel[k])) nav.push({ ...nav.state, panel: next })
+  }
+  const setDirection = direction => move({ direction })
+  const setDepth = depth => move({ depth })
+  const source = useMemo(() => !scan || scan.analysisId !== raw.analysisId ? raw :
+    { ...raw, entries: new Set(scan.report.packages.flatMap(p => p.entryPoints?.map(e => e.path) || [])) },
+    [raw, scan])
   const calls = useMemo(() => source.view === 'calls' ? callIndex(source) : null, [source])
   const index = useMemo(() => source.view === 'files' ? fileIndex(source) : null, [source])
   const graph = useMemo(() => index ? fileView(source, index, mode, path, cycle) : source,
     [source, index, mode, path, cycle])
-  const [focus, setFocus] = useState(entryId)
   const [term, setTerm] = useState('')
-  const [axis, setAxis] = useState('LR')
   const [expanded, setExpanded] = useState(false)
   const [reset, setReset] = useState(0)
   const current = graph.nodes.find(n => n.id === focus)
   const id = current?.id || ''
-  const model = useMemo(() => index ? fileLayout(graph, index, id, axis, direction)
+  const base = useMemo(() => index ? fileLayout(graph, index, id, axis, direction)
     : calls ? callLayout(graph, calls, id, axis, direction, depth)
     : layout(graph, id, axis), [graph, index, id, axis, direction, calls, depth])
+  const { model, names } = useFocusedNames(base, calls && id, graph)
   const matches = term.trim() ? graph.nodes.filter(n =>
     (calls ? [n.qualifiedName, n.filePath, n.id].join(' ') : n.qualifiedName).toLowerCase().includes(term.trim().toLowerCase())).slice(0, 10) : []
   useEffect(() => {
@@ -72,30 +83,29 @@ export default function GraphCanvas({ graph: source, entryId = '', EvidencePanel
     return () => window.removeEventListener('keydown', exit)
   }, [expanded])
   function change(next, folder = '', group = '') {
-    setMode(next)
-    setPath(folder)
-    setCycle(group)
-    setFocus(entryId)
+    move({ mode: next, path: folder, cycle: group, focus: entryId, direction: initial.direction })
     setTerm('')
-    setDirection(initialDirection)
   }
   function select(value) {
     if (index && value && mode === 'folders') {
       change('files', graph.nodes.find(n => n.id === value).qualifiedName)
       return
     }
-    if (index && path) setPath('')
-    if (!calls) setDirection('both')
-    setFocus(value)
+    move({ focus: value, path: index ? '' : path, direction: calls ? direction : 'both' })
     setTerm('')
   }
-  if (!source.nodes.length) return <p role="status">No nodes in this view.</p>
+  if (!source.nodes.length) return <div className="sg-bar">
+    <button disabled={!nav.canBack} onClick={nav.back}>← Back</button>
+    <p role="status">No nodes in this view.</p>
+  </div>
   return (
     <div className={'sg-shell' + (expanded ? ' sg-expanded' : '')}>
       {index && <FileTools {...{ index, source, mode, change, path, cycle, current, direction, setDirection }} />}
       {entryId && current?.id !== entryId && <div className="sg-info">Exploring another symbol. Reset to handler to return to the route.</div>}
-      {calls && <CallTools index={calls} {...{ current, model, direction, setDirection, depth, setDepth, select }} />}
+      {calls && <CallTools names={names} index={calls} {...{ current, model, direction, setDirection, depth, setDepth, select }} />}
+      {calls && id && graph.omittedInFullView?.unresolved > 0 && <Unresolved graph={graph} id={id} />}
       <div className="sg-bar">
+        <button disabled={!nav.canBack} onClick={() => { nav.back(); setTerm('') }}>← Back</button>
         <div className="sg-search">
           <input aria-label="Find graph node" placeholder={EvidencePanel ? "Find a package or folder…" : "Find a file or symbol…"} value={term}
             onChange={e => setTerm(e.target.value)}
@@ -107,8 +117,8 @@ export default function GraphCanvas({ graph: source, entryId = '', EvidencePanel
             {matches.length ? matches.map(n => <button key={n.id} onClick={() => select(n.id)}>{n.qualifiedName}{calls && <small>{n.filePath} · Line {n.startLine} · {n.id}</small>}</button>) : 'No matches'}
           </div>}
         </div>
-        <button onClick={() => setAxis(axis === 'LR' ? 'TB' : 'LR')}>{axis === 'LR' ? 'Arrange vertically' : 'Arrange horizontally'}</button>
-        <button onClick={() => { change('files'); setDepth(initialDepth); setReset(reset + 1) }}>{entryId ? 'Reset to handler' : 'Reset'}</button>
+        <button onClick={() => move({ axis: axis === 'LR' ? 'TB' : 'LR' })}>{axis === 'LR' ? 'Arrange vertically' : 'Arrange horizontally'}</button>
+        <button onClick={() => { nav.clear({ ...nav.state, panel: initial }); setTerm(''); setReset(reset + 1) }}>{entryId ? 'Reset to handler' : 'Reset'}</button>
         <button onClick={() => setExpanded(!expanded)}>{expanded ? 'Exit fullscreen' : 'Fullscreen'}</button>
       </div>
       <div className="sg-info">

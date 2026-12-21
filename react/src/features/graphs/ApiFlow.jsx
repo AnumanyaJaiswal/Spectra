@@ -1,3 +1,4 @@
+import { useTrail } from './useTrail'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import GraphCanvas from './GraphCanvas'
@@ -10,7 +11,8 @@ export default function ApiFlow({ report, api, scope }) {
   const [, repoId, analysisId] = scope
   const [query, setQuery] = useState('')
   const [method, setMethod] = useState('')
-  const [selected, setSelected] = useState('')
+  const trail = useTrail({ selected: '' })
+  const { selected } = trail.state
   const routes = report.routes
   const matches = useMemo(() => matchingRoutes(routes, query, method), [routes, query, method])
   if (report.analysisId !== analysisId) return <p role="alert">Route snapshot mismatch.</p>
@@ -19,26 +21,27 @@ export default function ApiFlow({ report, api, scope }) {
   return <section aria-label="API flow" className="min-w-0 space-y-3">
     <div className="flex flex-wrap gap-2">
       <input className={field + ' flex-1'} aria-label="Find route" placeholder="Search path, handler or file"
-        value={query} onChange={e => { setQuery(e.target.value); setSelected('') }} />
+        value={query} onChange={e => { setQuery(e.target.value); trail.clear({ selected: '' }) }} />
       <select className={field} aria-label="HTTP method" value={method}
-        onChange={e => { setMethod(e.target.value); setSelected('') }}>
+        onChange={e => { setMethod(e.target.value); trail.clear({ selected: '' }) }}>
         <option value="">All methods</option>
         {[...new Set(routes.map(r => r.method))].sort().map(m => <option key={m}>{m}</option>)}
       </select>
     </div>
     <select className={field + ' w-full'} aria-label="Choose route" value={selected}
-      disabled={!matches.length} onChange={e => setSelected(e.target.value)}>
+      disabled={!matches.length} onChange={e => trail.push({ selected: e.target.value })}>
       <option value="">{matches.length ? 'Choose a route (' + matches.length + ')' : 'No matching routes'}</option>
       {matches.map(i => {
         const r = routes[i]
         return <option key={i} value={i}>#{i+1} · {r.method} {r.path ?? '(dynamic)'} · {r.handler} · {r.file}:{r.line}</option>
       })}
     </select>
-    {route && <RouteDetails key={selected} {...{ route, report, scope, api, repoId, analysisId }} />}
+    {!route && trail.canBack && <button onClick={trail.back}>← Back</button>}
+    {route && <RouteDetails key={selected} {...{ route, report, scope, api, repoId, analysisId, trail }} />}
   </section>
 }
 
-function RouteDetails({ route: r, report, scope, api, repoId, analysisId }) {
+function RouteDetails({ route: r, report, scope, api, repoId, analysisId, trail }) {
   const params = { view: 'calls' }
   const graph = useQuery({
     queryKey: [...scope, 'graph', params],
@@ -64,10 +67,11 @@ function RouteDetails({ route: r, report, scope, api, repoId, analysisId }) {
       </details>
       <p>Arrows show possible calls, not runtime order. Unresolved and external targets may appear only in the direct list.</p>
     </div>
+    {problem && trail.canBack && <button onClick={trail.back}>← Back</button>}
     {!r.handlerId ? <p role="status">{problem}</p>
       : graph.isError ? <p role="alert">{graph.error.message} <button onClick={() => graph.refetch()}>Retry graph</button></p>
       : graph.isPending ? <p role="status">Loading handler calls…</p>
       : problem ? <p role="status">{problem}</p>
-      : <GraphCanvas key={r.handlerId} graph={graph.data} entryId={r.handlerId} />}
+      : <GraphCanvas key={r.handlerId} graph={graph.data} trail={trail} entryId={r.handlerId} />}
   </>
 }

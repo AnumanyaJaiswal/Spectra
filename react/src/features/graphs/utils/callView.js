@@ -1,3 +1,4 @@
+import { priority } from './priority.js'
 // Yeh callView.js call graph ke liye nodes aur edges ko filter, limit aur layout karne ka logic chalata hai:
 
 import { layout } from './layout.js'
@@ -46,8 +47,10 @@ export function callLayout(graph, index, focus, axis = 'LR', direction = 'both',
     for (const [key, path] of down) {
       if (!paths.has(key) || path.distance < paths.get(key).distance) paths.set(key, path)
     }
+    const rank = new Map([...paths.keys()].map(k => [k, priority(nodes.get(k), graph.entries)]))
     const ordered = [...paths.keys()].sort((a, b) =>
-      paths.get(a).distance - paths.get(b).distance || Number(anonymous.has(a)) - Number(anonymous.has(b)))
+      paths.get(a).distance - paths.get(b).distance ||
+      Number(rank.get(a) === 5) - Number(rank.get(b) === 5) || Number(anonymous.has(a)) - Number(anonymous.has(b)))
     const keep = new Set(ordered.slice(0, 100))
     // Reserve discovery links before filling the rest with induced edges.
     const links = new Set()

@@ -9,14 +9,14 @@ export function RecursiveEdge({ id, sourceX: x, sourceY: y, targetX: a, targetY:
     labelY={Math.abs(x-a) > Math.abs(y-b) ? y-75 : (y+b)/2} />
 }
 
-export default function CallTools({ current, model, index, direction, setDirection, depth, setDepth, select }) {
+export default function CallTools({ names, current, model, index, direction, setDirection, depth, setDepth, select }) {
   if (!current) return <div className="sg-info">Select a function to explore possible calls. Arrows show caller → callee, not execution order.</div>
   const { id } = current
   const callers = model.edges.filter(e => e.target === id)
   const callees = model.edges.filter(e => e.source === id)
   const truncated = model.nodes.length < model.availableNodes || model.edges.length < model.availableEdges
   return <section className="sg-files sg-calls" aria-label="Function calls">
-    <strong>{current.qualifiedName}</strong> · {current.kind} · {current.filePath || 'Unknown file'} · Line {current.startLine ?? '—'}
+    <strong>{names.get(id) || current.qualifiedName}</strong> · {current.kind} · {current.filePath || 'Unknown file'} · Line {current.startLine ?? '—'}
     {index.groups.has(id) && <b> · Recursive cycle</b>}
     <div className="sg-options">
       {Object.entries({ in: 'Callers', out: 'Callees', both: 'Both' }).map(([key, name]) =>
@@ -35,7 +35,7 @@ export default function CallTools({ current, model, index, direction, setDirecti
       {model.edges.map(({ id: key, source, target, data }) => <div key={key}>
         {[source, target].map((k, i) => {
           const n = index.nodes.get(k)
-          return <span key={i}>{i ? ' → ' : ''}<button onClick={() => select(k)}>{n.qualifiedName} ({n.filePath}:{n.startLine})</button></span>
+          return <span key={i}>{i ? ' → ' : ''}<button onClick={() => select(k)}>{names.get(k) || n.qualifiedName} ({n.filePath}:{n.startLine})</button></span>
         })}
         {' ×'}{data.count ?? 1} · Lines {data.lines?.join(', ') || 'unknown'} {source === target ? '· Self-call' : data.cyclic ? '· Cycle' : ''}
       </div>)}

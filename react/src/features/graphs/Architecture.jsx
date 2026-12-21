@@ -1,3 +1,4 @@
+import { useTrail } from './useTrail'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import GraphCanvas from './GraphCanvas'
@@ -27,21 +28,24 @@ function Evidence({ node, entries, openFile, close }) {
       openFile(file)
     }}>{path}</button>
   }
-  return <div className="max-h-64 overflow-auto bg-slate-50 p-3 text-sm [wrap:anywhere]">
-    <strong>{node.qualifiedName}</strong> · {node.files.length} graph files · {node.routes.length} routes
-    {node.hint && <p>Inferred role · {node.hint} · Framework and route hints only</p>}
+  return <div className="sg-evidence">
+    <header><strong>{node.qualifiedName}</strong>
+      <span>{node.files.length} graph files</span><span>{node.routes.length} routes</span>
+    </header><div className="sg-meta">
+    {node.hint && <p>Inferred role · {node.hint}</p>}
     {node.pkg?.frameworks?.map(f => <span key={f.name} className="mr-3">{f.name} ({f.status})</span>)}
     {node.pkg?.warnings?.map((w, i) => <p key={i}>{w}</p>)}
+    </div><div className="sg-groups">
     <EvidenceList title="Scanner evidence" rows={node.facts}>
       {f => <>{f.label} · {source(f.path)}</>}
     </EvidenceList>
     <EvidenceList title="Routes" rows={node.routes}>
       {r => <>{r.method} {r.path ?? '(dynamic)'} · {r.scope} · {r.handler} · {source(r.file)}:{r.line}</>}
     </EvidenceList>
-    <EvidenceList title="File relationships including internal links" rows={node.relations}>
+    <EvidenceList title="File relationships" rows={node.relations}>
       {r => <>{source(r.from)} → {source(r.to)} · {r.kind} ×{r.count} {r.lines?.length ? '· Source lines ' + r.lines.join(', ') : ''}</>}
     </EvidenceList>
-    <EvidenceList title="Graph files" rows={node.files}>{source}</EvidenceList>
+    <EvidenceList title="Graph files" rows={node.files}>{source}</EvidenceList></div>
   </div>
 }
 
@@ -54,7 +58,8 @@ function useReport(api, scope, name, params) {
 }
 
 export default function Architecture({ api, scope, scan, entries, openFile }) {
-  const [mode, setMode] = useState('packages')
+  const trail = useTrail({ mode: 'packages' })
+  const { mode } = trail.state
   const files = useReport(api, scope, 'graph', { view: 'files' })
   const routes = useReport(api, scope, 'routes', {})
   const sources = [['scan', scan], ['graph', files], ['routes', routes]]
@@ -72,20 +77,21 @@ export default function Architecture({ api, scope, scan, entries, openFile }) {
       : !sameSnapshot(q.data, scope, name) && <p role="alert" key={name}>Excluded mismatched {name} report.</p>)}
     <div className="flex flex-wrap items-center gap-2">
       {['packages', 'folders'].map(m => <button key={m} className={button + ' capitalize'}
-        aria-pressed={mode === m} onClick={() => setMode(m)}>{m}</button>)}
+        aria-pressed={mode === m} onClick={() => mode !== m && trail.push({ mode: m })}>{m}</button>)}
       <strong>{model.nodes.length} {mode} · {model.edges.length} directed links</strong>
     </div>
     <p>Counts cover graph files. Arrows group imports, exports and dependencies across {mode}.
       {' '}Missing links may reflect incomplete analysis. Database configuration alone does not establish a query.</p>
-    {!model.nodes.length ? <p role="status">No architecture evidence available in this view.</p> :
-      <GraphCanvas key={mode + version} graph={model} EvidencePanel={Inspector}
+    {!model.nodes.length ? <div><button className={button} disabled={!trail.canBack} onClick={trail.back}>← Back</button>
+        <p role="status">No architecture evidence available in this view.</p></div> :
+      <GraphCanvas key={mode + version} graph={model} trail={trail} EvidencePanel={Inspector}
         evidenceProps={{ model, mode, byPath, openFile }} />}
   </section>
 }
 
 function Inspector({ model, mode, byPath, openFile, node, select, close }) {
-  return <>
-  <select className="mx-3 rounded border border-slate-300 p-2" aria-label="Inspect group"
+  return <div className="sg-inspect">
+  <select className="sg-picker" aria-label="Inspect group"
     value={node?.id || ''} onChange={e => select(e.target.value)}>
     <option value="">All {mode}</option>
     {model.nodes.map(n => <option key={n.id} value={n.id}>
@@ -93,5 +99,5 @@ function Inspector({ model, mode, byPath, openFile, node, select, close }) {
     </option>)}
   </select>
   {node && <Evidence key={node.id} {...{ node, openFile, close }} entries={byPath} />}
-</>
+</div>
 }

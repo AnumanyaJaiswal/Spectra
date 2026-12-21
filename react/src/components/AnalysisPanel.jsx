@@ -1,3 +1,4 @@
+import { useTrail } from '../features/graphs/useTrail'
 import { lazy, Suspense, useState } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { staticApi } from '../api/analysis'
@@ -144,15 +145,16 @@ function Reports({ api, scope, summary, evidence }) {
           <Architecture key={JSON.stringify(scope)} api={api} scope={scope} {...evidence} />
         </Suspense>
       ) : (
-        <Report key={tab} api={api} scope={scope} tab={tab} />
+        <Report key={tab} api={api} scope={scope} tab={tab} scan={evidence?.scan?.data} />
       )}
     </>
   )
 }
 // selected analysis tab ka data load karke UI mein dikhata hai.
-function Report({ api, scope, tab }) {
+function Report({ api, scope, tab, scan }) {
   const [search, setSearch] = useState('')
-  const [view, setView] = useState('files')
+  const trail = useTrail({ view: 'files' })
+  const { view } = trail.state
   const [history, setHistory] = useState([])
   const after = history.at(-1)
   const paged = ['symbols', 'relationships'].includes(tab)
@@ -198,7 +200,7 @@ function Report({ api, scope, tab }) {
           aria-label="Graph view"
           className={button}
           value={view}
-          onChange={(e) => setView(e.target.value)}
+          onChange={(e) => trail.push({ view: e.target.value })}
         >
           <option value="files">File dependencies</option>
           <option value="calls">Function calls</option>
@@ -221,7 +223,7 @@ function Report({ api, scope, tab }) {
       ) : tab === 'graph' ? (
         <>
           <Suspense fallback={<p role="status">Loading canvas…</p>}>
-            <GraphCanvas key={JSON.stringify([...scope, view])} graph={data} />
+            <GraphCanvas key={JSON.stringify([...scope, view])} graph={data} trail={trail} scan={scan} />
           </Suspense>
           <details>
             <summary className="cursor-pointer py-2 font-medium">Relationship list</summary>
