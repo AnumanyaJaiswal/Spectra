@@ -33,7 +33,7 @@ const github = {
     peak = Math.max(peak, active);
     try {
       await sleep(20);
-      return 'export function value(){return 42}';
+      return "import { helper } from './file0'; export function value(){return helper()} export function helper(){return 42} export class Base {} export class Child extends Base {}";
     } finally {
       active--;
     }
@@ -90,6 +90,26 @@ try {
     assert.equal(r.summary.parsed, 20);
     assert.equal(r.cached, stage === 'cached');
     assert.equal(calls, stage === 'cold' ? 18 : 0);
+  }
+  // Instrument only this isolated benchmark. Production transaction settings stay unchanged.
+  let elapsed = 0;
+  const graphs = new GraphService({
+    async $transaction(...args) {
+      const start = performance.now();
+      const data = await db.$transaction(...args);
+      elapsed = performance.now() - start;
+      return data;
+    },
+  });
+  for (const view of ['files', 'calls', 'inheritance']) {
+    const result = await measure(view, () => graphs.getGraph(id, snap.id, view));
+    assert.equal(result.analysisId, snap.id);
+    console.log(view, {
+      transactionMs: +elapsed.toFixed(2),
+      bytes: Buffer.byteLength(JSON.stringify(result)),
+      nodes: result.nodes.length,
+      edges: result.edges.length,
+    });
   }
   await measure('status', () => reader.status(id, snap.id));
   await measure('symbols', () => reader.symbols(id, snap.id, { limit: 20 }));

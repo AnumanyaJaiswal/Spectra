@@ -3,16 +3,23 @@ import { useTrail } from './useTrail'
 import { useFocusedNames } from './useFocusedNames'
 import { Unresolved } from './Unresolved'
 import { useEffect, useMemo, useState } from 'react'
-import { ReactFlow, Background, Controls, MiniMap, Handle, Position, useNodesState, useReactFlow, ReactFlowProvider } from '@xyflow/react'
+import { BaseEdge, ReactFlow, Background, Controls, MiniMap, Handle, Position, useNodesState, useReactFlow, ReactFlowProvider } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { layout } from './utils/layout'
 import FileTools from './FileTools'
 import { fileIndex, fileView, fileLayout } from './utils/fileView'
-import CallTools, { RecursiveEdge } from './CallTools'
+import CallTools from './CallTools'
 import { callIndex, callLayout } from './utils/callView'
 import './canvas.css'
 
-const edgeTypes = { recursive: RecursiveEdge }
+import GraphExport from './GraphExport'
+import { curve } from './utils/geometry'
+
+function RoutedEdge({ id, source, target, sourceX, sourceY, targetX, targetY, data, label, style, markerEnd }) {
+  const [path,labelX,labelY] = curve(sourceX,sourceY,targetX,targetY,data,source===target)
+  return <BaseEdge {...{ id, path, labelX, labelY, style, markerEnd, label }} />
+}
+const edgeTypes = { recursive: RoutedEdge, routed: RoutedEdge }
 
 function SymbolCard({ data }) {
   return (
@@ -26,7 +33,7 @@ function SymbolCard({ data }) {
 }
 const nodeTypes = { symbol: SymbolCard }
 
-function Board({ model, onFocus, expanded, onEdge }) {
+function Board({ model, onFocus, expanded, onEdge, partial }) {
   const [positions, , onNodesChange] = useNodesState(model.nodes)
   const nodes = useMemo(() => positions.map((n,i) => ({ ...n, data: model.nodes[i].data })), [positions, model])
   const { fitView } = useReactFlow()
@@ -35,6 +42,8 @@ function Board({ model, onFocus, expanded, onEdge }) {
     return () => clearTimeout(timer)
   }, [expanded, fitView])
   return (
+    <>
+    <GraphExport nodes={nodes} edges={model.edges} partial={partial} />
     <ReactFlow nodes={nodes} edges={model.edges} onNodesChange={onNodesChange}
       edgeTypes={edgeTypes} nodeTypes={nodeTypes} nodesConnectable={false} deleteKeyCode={null}
       onEdgeClick={onEdge ? (_, edge) => onEdge(edge.id) : undefined}
@@ -44,10 +53,11 @@ function Board({ model, onFocus, expanded, onEdge }) {
       <MiniMap pannable zoomable nodeColor="#6086ad" />
       <Controls showInteractive={false} />
     </ReactFlow>
+    </>
   )
 }
 
-export default function GraphCanvas({ graph: raw, trail, scan, entryId = '', EvidencePanel, evidenceProps }) {
+export default function GraphCanvas({ graph: raw, trail, scan, revision, incomplete = false, entryId = '', EvidencePanel, evidenceProps }) {
   const local = useTrail({})
   const nav = trail || local
   const initial = { mode: 'files', path: '', cycle: '', focus: entryId, axis: 'LR',
@@ -78,8 +88,16 @@ export default function GraphCanvas({ graph: raw, trail, scan, entryId = '', Evi
     : calls ? callLayout(graph, calls, id, axis, direction, depth)
     : layout(graph, id, axis), [graph, index, id, axis, direction, calls, depth])
   const { model, names } = useFocusedNames(base, calls && id, graph)
-  const matches = term.trim() ? graph.nodes.filter(n =>
-    (calls ? [n.qualifiedName, n.filePath, n.id].join(' ') : n.qualifiedName).toLowerCase().includes(term.trim().toLowerCase())).slice(0, 10) : []
+  const matches = useMemo(() => {
+    const query = term.trim().toLowerCase()
+    const result = []
+    if (query) for (const n of graph.nodes) {
+      const text = calls ? [n.qualifiedName, n.filePath, n.id].join(' ') : n.qualifiedName
+      if (text.toLowerCase().includes(query)) result.push(n)
+      if (result.length === 10) break
+    }
+    return result
+  }, [term, graph, calls])
   useEffect(() => {
     if (!expanded) return
     const exit = e => { if (e.key === 'Escape') setExpanded(false) }
@@ -107,7 +125,7 @@ export default function GraphCanvas({ graph: raw, trail, scan, entryId = '', Evi
       {index && <FileTools {...{ index, source, mode, change, path, cycle, current, direction, setDirection }} />}
       {entryId && current?.id !== entryId && <div className="sg-info">Exploring another symbol. Reset to handler to return to the route.</div>}
       {calls && <CallTools names={names} index={calls} {...{ current, model, direction, setDirection, depth, setDepth, select }} />}
-      {calls && id && graph.omittedInFullView?.unresolved > 0 && <Unresolved graph={graph} id={id} />}
+      {calls && id && graph.omittedInFullView?.unresolved > 0 && <Unresolved graph={graph} revision={revision} id={id} />}
       <div className="sg-bar">
         <button disabled={!nav.canBack} onClick={() => { choose(''); nav.back(); setTerm('') }}>← Back</button>
         <div className="sg-search">
@@ -134,8 +152,8 @@ export default function GraphCanvas({ graph: raw, trail, scan, entryId = '', Evi
         close={() => setExpanded(false)} />}
       <div className="sg-stage">
         {!graph.nodes.length ? <p role="status" className="sg-empty">No circular dependencies detected in this file graph.</p> :
-        <ReactFlowProvider key={JSON.stringify([id, axis, reset, graph.commitSha, mode, path, cycle, direction, depth])}>
-          <Board onEdge={!EvidencePanel && mode !== 'folders' ? choose : undefined} model={model} onFocus={select} expanded={expanded} />
+        <ReactFlowProvider key={JSON.stringify([id, axis, reset, graph.commitSha, graph.analysisId, revision, model.nodes.map(n => n.id), mode, path, cycle, direction, depth])}>
+          <Board partial={incomplete || graph.staticAnalysisStatus === 'PARTIAL'} onEdge={!EvidencePanel && mode !== 'folders' ? choose : undefined} model={model} onFocus={select} expanded={expanded} />
         </ReactFlowProvider>}
       </div>
       <div className="sg-info">

@@ -77,6 +77,6 @@ function RouteDetails({ route: r, report, scope, api, repoId, analysisId, trail 
       : graph.isError ? <p role="alert">{graph.error.message} <button onClick={() => graph.refetch()}>Retry graph</button></p>
       : graph.isPending ? <p role="status">Loading handler calls…</p>
       : problem ? <p role="status">{problem}</p>
-      : <GraphCanvas key={r.handlerId} graph={graph.data} trail={trail} entryId={r.handlerId} />}
+      : <GraphCanvas revision={scope.at(-1)} key={r.handlerId} graph={graph.data} trail={trail} entryId={r.handlerId} />}
   </>
 }

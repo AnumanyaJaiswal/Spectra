@@ -1,14 +1,3 @@
-import { BaseEdge } from '@xyflow/react'
-
-export function RecursiveEdge({ id, sourceX: x, sourceY: y, targetX: a, targetY: b, style, markerEnd, label }) {
-  const path = Math.abs(x - a) > Math.abs(y - b)
-    ? `M ${x} ${y} C ${x+60} ${y-100} ${a-60} ${b-100} ${a} ${b}`
-    : `M ${x} ${y} C ${x+200} ${y+60} ${a+200} ${b-60} ${a} ${b}`
-  return <BaseEdge {...{ id, path, style, markerEnd }} label={label}
-    labelX={Math.abs(x-a) > Math.abs(y-b) ? (x+a)/2 : x+150}
-    labelY={Math.abs(x-a) > Math.abs(y-b) ? y-75 : (y+b)/2} />
-}
-
 export default function CallTools({ names, current, model, index, direction, setDirection, depth, setDepth, select }) {
   if (!current) return <div className="sg-info">Select a function to explore possible calls. Arrows show caller → callee, not execution order.</div>
   const { id } = current

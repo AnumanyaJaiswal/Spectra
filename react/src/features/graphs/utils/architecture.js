@@ -87,5 +87,5 @@ export function architecture(packages, files, routes, mode = 'packages') {
     g.displayName += ' · ' + g.files.length + ' files'
     if (g.pkg?.language) g.kind = g.pkg.language
   }
-  return { view: 'architecture', nodes: [...groups.values()], edges: [...links.values()], cycleGroups: [] }
+  return { view: 'architecture', staticAnalysisStatus: files.staticAnalysisStatus, nodes: [...groups.values()], edges: [...links.values()], cycleGroups: [] }
 }

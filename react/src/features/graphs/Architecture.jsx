@@ -84,7 +84,7 @@ export default function Architecture({ api, scope, scan, entries, openFile }) {
       {' '}Missing links may reflect incomplete analysis. Database configuration alone does not establish a query.</p>
     {!model.nodes.length ? <div><button className={button} disabled={!trail.canBack} onClick={trail.back}>← Back</button>
         <p role="status">No architecture evidence available in this view.</p></div> :
-      <GraphCanvas key={mode + version} graph={model} trail={trail} EvidencePanel={Inspector}
+      <GraphCanvas incomplete={sources.some(([name, q]) => q.isError || !sameSnapshot(q.data, scope, name))} key={mode + version} graph={model} trail={trail} EvidencePanel={Inspector}
         evidenceProps={{ model, mode, byPath, openFile }} />}
   </section>
 }

@@ -61,3 +61,10 @@
 .sg-source button{font-weight:600;color:#15539c}
 .sg-source button:hover,.sg-source button:focus-visible{background:#deedff}
 .sg-source select{flex:1 1 250px}
+.sg-stage{display:flex;flex-direction:column;min-width:0}
+.sg-stage>.react-flow{flex:1;min-height:0}
+.sg-export{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:7px;font-size:12px;padding:7px 14px;color:#425b73;background:#fff;border-bottom:1px solid #dce4ed}
+.sg-export button{cursor:pointer;border:1px solid #b6cbe1;background:#f5f9ff;padding:5px 10px;border-radius:7px;font-weight:600;color:#174b81}
+.sg-export button:hover{background:#dfedff}
+.sg-export button:disabled{opacity:.5;cursor:wait}
+@media(max-width:600px){.sg-export{justify-content:center;padding:6px}.sg-stage{min-height:340px}.sg-bar>*{max-width:100%}.sg-options>*{min-width:0}}

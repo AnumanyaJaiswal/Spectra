@@ -223,7 +223,7 @@ function Report({ api, scope, tab, scan }) {
       ) : tab === 'graph' ? (
         <>
           <Suspense fallback={<p role="status">Loading canvas…</p>}>
-            <GraphCanvas key={JSON.stringify([...scope, view])} graph={data} trail={trail} scan={scan} />
+            <GraphCanvas revision={scope.at(-1)} key={JSON.stringify([...scope, view])} graph={data} trail={trail} scan={scan} />
           </Suspense>
           <details>
             <summary className="cursor-pointer py-2 font-medium">Relationship list</summary>
