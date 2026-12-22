@@ -1,3 +1,4 @@
+import { AiController, AiService } from './ai/ai.js';
 import { PersistenceModule } from './analysis/persistence/persistence.module.js';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
@@ -34,7 +35,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     GraphModule,
     AnalysisHttpModule,
   ],
-  controllers: [AppController],
-  providers: [AppService],
+  controllers: [AppController, AiController],
+  providers: [AppService, AiService],
 })
 export class AppModule {}

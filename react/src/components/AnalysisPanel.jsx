@@ -1,3 +1,4 @@
+import Explain from './Explain'
 import { useTrail } from '../features/graphs/useTrail'
 import { lazy, Suspense, useState } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
@@ -9,7 +10,7 @@ const GraphCanvas = lazy(() => import('../features/graphs/GraphCanvas'))
 
 const button =
   'rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium hover:bg-blue-50 disabled:opacity-50'
-const tabs = ['summary', 'symbols', 'relationships', 'routes', 'API flow', 'graph', 'architecture']
+const tabs = ['summary', 'symbols', 'relationships', 'routes', 'API flow', 'graph', 'architecture', 'AI explain']
 
 export default function AnalysisPanel({ repoId, analysisId, evidence }) {
   const api = staticApi(repoId, analysisId)
@@ -114,7 +115,9 @@ function Reports({ api, scope, summary, evidence }) {
           </button>
         ))}
       </div>
-      {tab === 'summary' ? (
+      {tab === 'AI explain' ? (
+        <Explain repo={scope[1]} analysis={scope[2]} />
+      ) : tab === 'summary' ? (
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
             'parsed',
