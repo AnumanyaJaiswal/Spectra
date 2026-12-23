@@ -1,3 +1,4 @@
+import { retryDelay, TemporaryFailure } from './fallback.js';
 import {
   BadGatewayException,
   ServiceUnavailableException,
@@ -10,8 +11,9 @@ const defaults = {
 type Provider = keyof typeof defaults;
 export type Engine = { provider: Provider; model: string };
 
-export function engine(): Engine {
-  const name = process.env.AI_PROVIDER?.trim().toLowerCase() || 'gemini';
+export function engine(
+  name = process.env.AI_PROVIDER?.trim().toLowerCase() || 'gemini',
+): Engine {
   if (!Object.hasOwn(defaults, name))
     throw new ServiceUnavailableException(
       'Invalid AI_PROVIDER. Choose gemini or groq.',
@@ -26,6 +28,23 @@ export function engine(): Engine {
   )
     throw new ServiceUnavailableException('Invalid model name.');
   return { provider, model };
+}
+
+export function route() {
+  const primary = engine();
+  const enabled = process.env.AI_AUTO_FALLBACK?.trim().toLowerCase() === 'true';
+  const backupName =
+    process.env.AI_FALLBACK_PROVIDER?.trim().toLowerCase() || 'groq';
+  if (enabled && primary.provider === 'gemini' && backupName !== 'groq')
+    throw new ServiceUnavailableException('AI_FALLBACK_PROVIDER must be groq.');
+  const providers =
+    enabled && primary.provider === 'gemini'
+      ? [primary, engine('groq')]
+      : [primary];
+  const expectedEngine = providers
+    .map((e) => e.provider + ':' + e.model)
+    .join('|');
+  return { providers, expectedEngine };
 }
 
 export function requireKey({ provider }: Engine) {
@@ -113,26 +132,39 @@ function extract(provider: Provider, data: Reply) {
 
 export async function complete(e: Engine, p: Prompt): Promise<unknown> {
   const request = adapters[e.provider](e.model, requireKey(e), p);
-  const response = await fetch(request.url, {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(60000),
-    headers: { ...request.headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify(request.body),
-  });
-  if (response.status === 429)
-    throw new ServiceUnavailableException(
-      e.provider +
-        ' quota or rate limit reached. Try later. No provider switch was attempted.',
-    );
-  if (!response.ok)
-    throw new BadGatewayException(
-      e.provider +
-        ' returned HTTP ' +
-        response.status +
-        '. Check model, credentials and access.',
-    );
-  const text = extract(e.provider, await response.json());
-  if (!text) throw new BadGatewayException('Empty AI response.');
-  return JSON.parse(text);
+  const signal = AbortSignal.timeout(60000);
+  try {
+    const response = await fetch(request.url, {
+      method: 'POST',
+      redirect: 'error',
+      signal,
+      headers: { ...request.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(request.body),
+    });
+    if ([429, 503, 504, 408].includes(response.status)) {
+      throw new TemporaryFailure(
+        await retryDelay(response),
+        response.status === 429
+          ? e.provider + ' quota or rate limit reached.'
+          : e.provider + ' temporarily unavailable.',
+      );
+    }
+    if (!response.ok)
+      throw new BadGatewayException(
+        e.provider +
+          ' returned HTTP ' +
+          response.status +
+          '. Check model, credentials and access.',
+      );
+    const text = extract(e.provider, await response.json());
+    if (!text) throw new BadGatewayException('Empty AI response.');
+    return JSON.parse(text);
+  } catch (error) {
+    if (
+      signal.aborted ||
+      (error instanceof Error && error.name === 'TimeoutError')
+    )
+      throw new TemporaryFailure(15000, e.provider + ' timed out.');
+    throw error;
+  }
 }

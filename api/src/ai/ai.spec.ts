@@ -11,10 +11,13 @@ const answer = {
   references: [{ path, line: 2, reason: 'call' }],
 };
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
 function setup() {
+  vi.stubEnv('AI_AUTO_FALLBACK', 'false');
+  vi.stubEnv('AI_FALLBACK_PROVIDER', 'groq');
   const cache = new Map();
   const db = {
     repositoryAnalysis: {
@@ -65,13 +68,32 @@ function setup() {
       content: '// header\nfunction main(){help()}',
     })),
   };
-  const send = vi.fn(async (_url: string, _options: RequestInit) =>
-    Response.json({
+  const send = vi.fn(async (_url: string, options: RequestInit) => {
+    const request = JSON.parse(String(options.body));
+    if (request.model) {
+      const citation =
+        request.response_format.json_schema.schema.properties.references.items
+          .properties.citation.enum[0];
+      return Response.json({
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: {
+              content: JSON.stringify({
+                ...answer,
+                references: [{ citation, reason: 'call' }],
+              }),
+            },
+          },
+        ],
+      });
+    }
+    return Response.json({
       choices: [
         { finish_reason: 'stop', message: { content: JSON.stringify(answer) } },
       ],
-    }),
-  );
+    });
+  });
   vi.stubEnv('AI_PROVIDER', 'groq');
   vi.stubEnv('GROQ_API_KEY', 'fake');
   vi.stubGlobal('fetch', send);
@@ -242,4 +264,184 @@ it('rejects incomplete Gemini output even when JSON looks valid', async () => {
     /incomplete/,
   );
   expect(cache.size).toBe(0);
+});
+
+function auto() {
+  const state = setup();
+  vi.stubEnv('AI_PROVIDER', 'gemini');
+  vi.stubEnv('AI_AUTO_FALLBACK', 'true');
+  vi.stubEnv('GEMINI_API_KEY', 'test');
+  return {
+    ...state,
+    run: (id: string) => state.service.explain('repo', id, project),
+  };
+}
+function limited(seconds: string) {
+  return new Response(null, {
+    status: 429,
+    headers: { 'Retry-After': seconds },
+  });
+}
+it('uses Groq during cooldown, caches under Groq, and retries Gemini after expiry', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const { run, send, service, cache } = auto();
+  send.mockResolvedValueOnce(limited('30'));
+  const [first, second] = await Promise.all([run('a'), run('a')]);
+  expect(first).toMatchObject({ result: { provider: 'groq' } });
+  expect(second).toEqual(first);
+  expect([...cache.values()][0].generatorKey).toMatch(/^groq:/);
+  expect(service.providerStatus().next).toBe('groq');
+  expect(send).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(29000);
+  await run('b');
+  expect(send.mock.calls[2][0]).toContain('api.groq.com');
+  vi.advanceTimersByTime(1000);
+  expect(await run('a')).toMatchObject({ cached: true });
+  expect(send).toHaveBeenCalledTimes(3);
+  send.mockResolvedValueOnce(geminiReply());
+  expect(await run('c')).toMatchObject({ result: { provider: 'gemini' } });
+  expect(service.providerStatus().cooldowns[0].retryAt).toBeNull();
+  expect(send.mock.calls[3][0]).toContain('googleapis.com');
+});
+it('respects retryDelay when header is absent and does not loop if both fail', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const { send, service, run, cache } = auto();
+  send
+    .mockResolvedValueOnce(
+      Response.json(
+        { error: { details: [{ retryDelay: '2.5s' }] } },
+        { status: 429 },
+      ),
+    )
+    .mockResolvedValueOnce(limited('60'));
+  await expect(run('a')).rejects.toThrow(/Retry after/);
+  expect(service.providerStatus().next).toBeNull();
+  await expect(run('b')).rejects.toThrow(/cooling/);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(cache.size).toBe(0);
+  vi.advanceTimersByTime(2500);
+  send.mockResolvedValueOnce(geminiReply());
+  expect(await run('c')).toMatchObject({ result: { provider: 'gemini' } });
+});
+it.each([503, 504, 408])('retries temporary HTTP %s once', async (status) => {
+  const { run, send } = auto();
+  send.mockResolvedValueOnce(new Response(null, { status }));
+  expect(await run('a')).toMatchObject({ result: { provider: 'groq' } });
+  expect(send).toHaveBeenCalledTimes(2);
+});
+it('retries a provider timeout', async () => {
+  const { run, send } = auto();
+  send.mockRejectedValueOnce(new DOMException('timeout', 'TimeoutError'));
+  expect(await run('a')).toMatchObject({ result: { provider: 'groq' } });
+});
+it.each([400, 401, 403])('does not reroute HTTP %s', async (status) => {
+  const { run, send } = auto();
+  send.mockResolvedValueOnce(new Response(null, { status }));
+  await expect(run('a')).rejects.toThrow('HTTP ' + status);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+it('does not reroute invalid model output', async () => {
+  const { run, send } = auto();
+  send.mockResolvedValueOnce(Response.json({ candidates: [] }));
+  await expect(run('a')).rejects.toThrow();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+it('constrains Groq citations to real excerpt lines and resolves them', async () => {
+  const { service, send } = setup();
+  const result = await service.explain('repo', 'a', project);
+  const request = JSON.parse(String(send.mock.calls[0][1].body));
+  const input = JSON.parse(request.messages[1].content);
+  const allowed =
+    request.response_format.json_schema.schema.properties.references.items
+      .properties.citation.enum;
+  const selected = input.citationOptions.find((option: any) =>
+    allowed.includes(option.id),
+  );
+
+  expect(selected).toBeDefined();
+  expect(result).toMatchObject({
+    result: {
+      references: [
+        { path: selected.path, line: selected.line, reason: 'call' },
+      ],
+    },
+  });
+  expect(
+    input.files.some(
+      (file: any) =>
+        file.path === selected.path &&
+        file.lines[selected.line - file.start].trim(),
+    ),
+  ).toBe(true);
+});
+it('rejects a Groq citation option that was not supplied', async () => {
+  const { service, send, cache } = setup();
+  send.mockResolvedValueOnce(
+    Response.json({
+      choices: [
+        {
+          finish_reason: 'stop',
+          message: {
+            content: JSON.stringify({
+              ...answer,
+              references: [{ citation: 'unprovided', reason: 'call' }],
+            }),
+          },
+        },
+      ],
+    }),
+  );
+  await expect(service.explain('repo', 'a', project)).rejects.toThrow();
+  expect(cache.size).toBe(0);
+});
+it('allows only one concurrent recovery probe', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const { send, run } = auto();
+  send.mockResolvedValueOnce(limited('2'));
+  await run('a');
+  vi.advanceTimersByTime(2000);
+  let release!: (response: Response) => void;
+  send.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const one = run('b');
+  await vi.waitFor(() => expect(release).toBeDefined());
+  expect(await run('c')).toMatchObject({ result: { provider: 'groq' } });
+  release(geminiReply());
+  expect(await one).toMatchObject({ result: { provider: 'gemini' } });
+});
+it('rejects a stale client that did not see the fallback destination', async () => {
+  const { service, send } = auto();
+  const { provider, model } = service.providerStatus();
+  await expect(
+    service.explain('repo', 'a', {
+      ...project,
+      expectedEngine: provider + ':' + model,
+    }),
+  ).rejects.toThrow(/changed/);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('keeps serving Groq if the first Gemini retry is still limited', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const { send, run, service } = auto();
+  send.mockResolvedValueOnce(limited('1'));
+  await run('a');
+  vi.advanceTimersByTime(1000);
+  send.mockResolvedValueOnce(limited('120'));
+  expect(await run('b')).toMatchObject({ result: { provider: 'groq' } });
+  expect(service.providerStatus().next).toBe('groq');
+  expect(send).toHaveBeenCalledTimes(4);
+});
+it('respects the configured route signature even during cooldown', async () => {
+  const { send, service } = auto();
+  const { expectedEngine } = service.providerStatus();
+  send.mockResolvedValueOnce(limited('30'));
+  await service.explain('repo', 'a', { ...project, expectedEngine });
+  expect(
+    await service.explain('repo', 'b', { ...project, expectedEngine }),
+  ).toMatchObject({ result: { provider: 'groq' } });
 });

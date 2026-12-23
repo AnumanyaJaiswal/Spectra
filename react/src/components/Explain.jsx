@@ -29,6 +29,9 @@ export default function Explain({ repo, analysis }) {
   })
   const run = useMutation({
     retry: false,
+    onSettled: () => {
+      void provider.refetch()
+    },
     mutationFn: (body) =>
       apiRequest(endpoint + 'explain', { method: 'POST', body }),
   })
@@ -135,7 +138,7 @@ export default function Explain({ repo, analysis }) {
               scope,
               level,
               id: id || undefined,
-              expectedEngine: active.provider + ':' + active.model,
+              expectedEngine: active.expectedEngine,
             })
           }
         >
@@ -151,9 +154,24 @@ export default function Explain({ repo, analysis }) {
           <p>
             On a cache miss, Spectra sends source excerpts and analysis facts to{' '}
             {active.provider}
+            {active.backup && (
+              <>
+                {' '}
+                and may retry with {active.backup.provider} (
+                {active.backup.model}) on quota, temporary outage or timeout
+              </>
+            )}
             . Only submit code you can share. Answers are saved with this
             snapshot.
           </p>
+          {active.cooldowns
+            ?.filter((c) => c.retryAt && Date.parse(c.retryAt) > Date.now())
+            .map((c) => (
+              <p key={c.provider}>
+                {c.provider} can retry after{' '}
+                {new Date(c.retryAt).toLocaleString()} on an uncached request.
+              </p>
+            ))}
           {active.provider === 'gemini' && (
             <p>
               Free-tier inputs may be used to improve Google products. Avoid
