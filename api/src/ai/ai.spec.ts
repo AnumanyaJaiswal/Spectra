@@ -72,7 +72,8 @@ function setup() {
       ],
     }),
   );
-  vi.stubEnv('OPENAI_API_KEY', 'fake');
+  vi.stubEnv('AI_PROVIDER', 'groq');
+  vi.stubEnv('GROQ_API_KEY', 'fake');
   vi.stubGlobal('fetch', send);
   return {
     service: new AiService(db as never, repos as never),
@@ -131,4 +132,114 @@ it('blocks likely credentials', async () => {
     /credentials/,
   );
   expect(send).not.toHaveBeenCalled();
+});
+
+function geminiReply() {
+  return Response.json({
+    candidates: [
+      {
+        finishReason: 'STOP',
+        content: {
+          parts: [
+            { thought: true, text: 'ignore' },
+            { text: JSON.stringify(answer) },
+          ],
+        },
+      },
+    ],
+  });
+}
+it('defaults to Gemini and sends a schema and only the Gemini key', async () => {
+  const { service, send } = setup();
+  vi.stubEnv('AI_PROVIDER', undefined);
+  vi.stubEnv('GEMINI_MODEL', undefined);
+  vi.stubEnv('GEMINI_API_KEY', 'google-test');
+  send.mockResolvedValueOnce(geminiReply());
+  expect(await service.explain('repo', 'a', project)).toMatchObject({
+    result: { provider: 'gemini', model: 'gemini-3.1-flash-lite' },
+  });
+  const [url, opt] = send.mock.calls[0];
+  expect(url).toBe(
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent',
+  );
+  expect(opt.headers).toEqual({
+    'x-goog-api-key': 'google-test',
+    'Content-Type': 'application/json',
+  });
+  const body = JSON.parse(String(opt.body));
+  expect(body.generationConfig.responseJsonSchema.required).toContain(
+    'references',
+  );
+  expect(JSON.parse(body.contents[0].parts[0].text).files[0].path).toBe(path);
+});
+it('keeps separate caches per provider and model', async () => {
+  const { service, send } = setup();
+  const run = () => service.explain('repo', 'a', project);
+  vi.stubEnv('AI_PROVIDER', 'gemini');
+  vi.stubEnv('GEMINI_MODEL', 'first');
+  vi.stubEnv('GEMINI_API_KEY', 'test');
+  send.mockResolvedValueOnce(geminiReply());
+  await run();
+  vi.stubEnv('AI_PROVIDER', 'groq');
+  vi.stubEnv('GROQ_API_KEY', 'groq-test');
+  vi.stubEnv('GROQ_MODEL', 'first');
+  await run();
+  expect(send.mock.calls[1][0]).toBe(
+    'https://api.groq.com/openai/v1/chat/completions',
+  );
+  expect(send.mock.calls[1][1].headers).toMatchObject({
+    Authorization: 'Bearer groq-test',
+  });
+  vi.stubEnv('GROQ_MODEL', 'second');
+  await run();
+  vi.stubEnv('AI_PROVIDER', 'gemini');
+  expect(await run()).toMatchObject({ cached: true });
+  expect(send).toHaveBeenCalledTimes(3);
+});
+it('never falls back or caches after Gemini quota exhaustion', async () => {
+  const { service, send, cache } = setup();
+  vi.stubEnv('AI_PROVIDER', 'gemini');
+  vi.stubEnv('GEMINI_API_KEY', 'test');
+  send.mockResolvedValueOnce(new Response('private', { status: 429 }));
+  await expect(service.explain('repo', 'a', project)).rejects.toThrow(/quota/);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(cache.size).toBe(0);
+});
+it.each(['unknown', 'openai', 'ollama', 'gemini', 'groq'])(
+  'rejects invalid configuration before reading source for %s',
+  async (name) => {
+    const { service, send, repos } = setup();
+    vi.stubEnv('AI_PROVIDER', name);
+    vi.stubEnv('GEMINI_API_KEY', '');
+    vi.stubEnv('GROQ_API_KEY', '');
+    await expect(service.explain('repo', 'a', project)).rejects.toThrow();
+    expect(repos.getFile).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  },
+);
+it('rejects stale UI provider without transmitting code', async () => {
+  const { service, send } = setup();
+  await expect(
+    service.explain('repo', 'a', { ...project, expectedEngine: 'gemini:old' }),
+  ).rejects.toThrow(/changed/);
+  expect(send).not.toHaveBeenCalled();
+});
+it('rejects incomplete Gemini output even when JSON looks valid', async () => {
+  const { service, send, cache } = setup();
+  vi.stubEnv('AI_PROVIDER', 'gemini');
+  vi.stubEnv('GEMINI_API_KEY', 'test');
+  send.mockResolvedValueOnce(
+    Response.json({
+      candidates: [
+        {
+          finishReason: 'MAX_TOKENS',
+          content: { parts: [{ text: JSON.stringify(answer) }] },
+        },
+      ],
+    }),
+  );
+  await expect(service.explain('repo', 'a', project)).rejects.toThrow(
+    /incomplete/,
+  );
+  expect(cache.size).toBe(0);
 });

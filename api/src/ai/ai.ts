@@ -1,3 +1,4 @@
+import { engine, requireKey } from './adapters.js';
 import {
   BadRequestException,
   Body,
@@ -13,12 +14,13 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { IsIn, IsOptional, IsUUID } from 'class-validator';
+import { IsString, IsIn, IsOptional, IsUUID } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RepositoriesService } from '../repositories/repositories.service.js';
 import { generate, type Sample } from './provider.js';
 
 class RequestDto {
+  @IsOptional() @IsString() expectedEngine?: string;
   @IsIn(['project', 'folder', 'file', 'function']) scope:
     'project' | 'folder' | 'file' | 'function';
   @IsIn(['BEGINNER', 'ADVANCED']) level: 'BEGINNER' | 'ADVANCED';
@@ -88,14 +90,22 @@ export class AiService {
     if ((d.scope === 'project') !== !d.id)
       throw new BadRequestException('Select one valid target.');
     const s = await this.snapshot(repo, analysisId);
-    const model = process.env.OPENAI_MODEL?.trim() || 'gpt-4.1-mini';
+    const active = engine();
+    if (
+      d.expectedEngine !== undefined &&
+      d.expectedEngine !== active.provider + ':' + active.model
+    )
+      throw new ConflictException(
+        'AI provider changed. Refresh before generating.',
+      );
+
     const key = {
       analysisId,
       targetKey: d.scope + ':' + (d.id || 'root'),
       level: d.level,
       generatorKey: [
-        'openai',
-        model,
+        active.provider,
+        active.model,
         'v1',
         s.staticAnalysisCompletedAt?.toISOString(),
       ].join(':'),
@@ -106,13 +116,19 @@ export class AiService {
     if (cached) return { cached: true, result: cached.result };
     const existing = this.pending.get(token);
     if (existing) return existing;
+    requireKey(active);
     this.calls = this.calls.filter((t) => Date.now() - t < 60000);
     if (this.calls.length >= 12 || this.pending.size >= 3)
       throw new ServiceUnavailableException('AI busy. Retry in one minute.');
     this.calls.push(Date.now());
     const task = (async () => {
-      const context = await this.context(repo, analysisId, d);
-      const answer = await generate(model, d.level, {
+      const context = await this.context(
+        repo,
+        analysisId,
+        d,
+        active.provider === 'groq',
+      );
+      const answer = await generate(active, d.level, {
         ...context,
         status: s.staticAnalysisStatus,
       });
@@ -124,6 +140,7 @@ export class AiService {
         throw new ConflictException('Analysis changed. Retry.');
       const result = {
         ...answer,
+        ...active,
         commit: s.commitSha,
         owner: s.repository.owner,
         repo: s.repository.name,
@@ -147,7 +164,12 @@ export class AiService {
       this.pending.delete(token);
     }
   }
-  private async context(repo: string, analysisId: string, d: RequestDto) {
+  private async context(
+    repo: string,
+    analysisId: string,
+    d: RequestDto,
+    compact: boolean,
+  ) {
     const { entries } = await this.repos.getTree(repo, analysisId);
     const fn =
       d.scope === 'function'
@@ -184,7 +206,7 @@ export class AiService {
       throw new UnprocessableEntityException(
         'No supported source files in this selection.',
       );
-    const chosen = primary.slice(0, 4);
+    const chosen = primary.slice(0, compact ? 2 : 4);
     const links = await this.db.codeRelationship.findMany({
       where: {
         analysisId,
@@ -193,7 +215,7 @@ export class AiService {
         targetId: { not: null },
       },
       orderBy: { line: 'asc' },
-      take: 32,
+      take: compact ? 8 : 32,
       select: {
         kind: true,
         line: true,
@@ -203,7 +225,7 @@ export class AiService {
     });
     for (const link of links) {
       const file = available.find((f) => f.id === link.target?.fileId);
-      if (file && !chosen.includes(file) && chosen.length < 6)
+      if (file && !chosen.includes(file) && chosen.length < (compact ? 3 : 6))
         chosen.push(file);
     }
     const files: Sample[] = [];
@@ -220,7 +242,11 @@ export class AiService {
         content,
         start,
         focus?.endLine ?? start + 179,
-        chosen.length === 1 ? 12000 : Math.floor(15000 / chosen.length),
+        compact
+          ? Math.floor(5500 / chosen.length)
+          : chosen.length === 1
+            ? 12000
+            : Math.floor(15000 / chosen.length),
       );
       const symbols = await this.db.codeSymbol.findMany({
         where: {
@@ -229,7 +255,7 @@ export class AiService {
           startLine: { gte: start, lt: start + lines.length },
         },
         orderBy: { startLine: 'asc' },
-        take: 12,
+        take: compact ? 5 : 12,
         select: {
           name: true,
           kind: true,
@@ -247,7 +273,7 @@ export class AiService {
       target: target?.path ?? 'repository',
       functionName: fn?.qualifiedName,
       sourceCount: primary.length,
-      paths: primary.slice(0, 60).map((f) => f.path),
+      paths: primary.slice(0, compact ? 20 : 60).map((f) => f.path),
       files,
       links: links.map((l) => ({
         kind: l.kind,
@@ -260,7 +286,7 @@ export class AiService {
     };
     const raw = JSON.stringify(context);
     if (
-      Buffer.byteLength(raw) > 48000 ||
+      Buffer.byteLength(raw) > (compact ? 14000 : 48000) ||
       /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{20,}|(?:password|api[_-]?key|secret|token)\s*[:=]\s*['"][^'"]{6,}['"]/i.test(
         raw.replaceAll('\\"', '"'),
       )
@@ -274,6 +300,14 @@ export class AiService {
 @Controller('repositories/:repo/analyses/:analysis/ai')
 export class AiController {
   constructor(private ai: AiService) {}
+  @Get('provider')
+  async provider(
+    @Param('repo', ParseUUIDPipe) repo: string,
+    @Param('analysis', ParseUUIDPipe) analysis: string,
+  ) {
+    await this.ai.snapshot(repo, analysis);
+    return engine();
+  }
   @Get('functions/:file')
   functions(
     @Param('repo', ParseUUIDPipe) repo: string,

@@ -9,6 +9,13 @@ export default function Explain({ repo, analysis }) {
   const [file, setFile] = useState('')
   const [symbol, setSymbol] = useState('')
   const endpoint = '/repositories/' + repo + '/analyses/' + analysis + '/ai/'
+  const provider = useQuery({
+    queryKey: ['ai-provider', repo, analysis],
+    staleTime: 0,
+    refetchOnMount: 'always',
+    queryFn: ({ signal }) => apiRequest(endpoint + 'provider', { signal }),
+  })
+  const active = provider.data
   const tree = useQuery({
     queryKey: ['ai-tree', repo, analysis],
     enabled: scope !== 'project',
@@ -30,12 +37,21 @@ export default function Explain({ repo, analysis }) {
   const choices = tree.data?.entries.filter((f) =>
     scope === 'folder' ? f.type === 'tree' : f.type === 'blob' && !f.skipReason,
   )
-  const error = run.error || tree.error || functions.error
+  const error =
+    provider.error ||
+    run.error ||
+    (scope !== 'project' && tree.error) ||
+    (scope === 'function' && functions.error)
   const control =
     'rounded-md border border-slate-300 bg-white px-3 py-2 max-w-full'
   return (
     <div className="space-y-4 text-sm text-slate-800">
-      <fieldset disabled={run.isPending} className="flex flex-wrap gap-2">
+      <fieldset
+        disabled={
+          run.isPending || !active || provider.isFetching || provider.isError
+        }
+        className="flex flex-wrap gap-2"
+      >
         <select
           aria-label="Scope"
           className={control}
@@ -114,16 +130,39 @@ export default function Explain({ repo, analysis }) {
           type="button"
           className="rounded-md bg-blue-700 px-4 py-2 text-white disabled:opacity-50"
           disabled={scope !== 'project' && !id}
-          onClick={() => run.mutate({ scope, level, id: id || undefined })}
+          onClick={() =>
+            run.mutate({
+              scope,
+              level,
+              id: id || undefined,
+              expectedEngine: active.provider + ':' + active.model,
+            })
+          }
         >
           {run.isPending ? 'Explaining…' : 'Explain'}
         </button>
       </fieldset>
-      <p className="text-xs text-slate-600">
-        On a cache miss, Spectra sends selected source excerpts, related code
-        and analysis facts to OpenAI. Only submit code you can share. Answers
-        are saved with this snapshot.
-      </p>
+      {provider.isLoading && <p role="status">Checking AI provider…</p>}
+      {active && (
+        <div className="space-y-1 text-xs text-slate-600">
+          <strong>
+            {active.provider} · {active.model}
+          </strong>
+          <p>
+            On a cache miss, Spectra sends source excerpts and analysis facts to{' '}
+            {active.provider}
+            . Only submit code you can share. Answers are saved with this
+            snapshot.
+          </p>
+          {active.provider === 'gemini' && (
+            <p>
+              Free-tier inputs may be used to improve Google products. Avoid
+              confidential code. Billing depends on the configured Google
+              project.
+            </p>
+          )}
+        </div>
+      )}
       {error && (
         <p role="alert" className="text-red-700">
           {error.message}
@@ -132,6 +171,11 @@ export default function Explain({ repo, analysis }) {
       {answer && (
         <article className="space-y-3 break-words rounded-lg bg-slate-50 p-4 leading-6">
           <small>
+            {answer.provider && (
+              <>
+                {answer.provider} · {answer.model} ·{' '}
+              </>
+            )}
             {run.data.cached ? 'Saved explanation' : 'Generated now'} · Based on{' '}
             {answer.coverage.length} source excerpts · Verify against the code
           </small>
