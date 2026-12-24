@@ -1,3 +1,4 @@
+import { transient } from '../../jobs/queue.js';
 import { loadCargo, type Crates } from '../parsers/rust/cargo.js';
 import { loadGoModules, type GoModules } from '../parsers/go/modules.js';
 import { loadPythonPackages } from '../parsers/python/packages.js';
@@ -45,6 +46,7 @@ export class SnapshotAnalysisService {
     > = {},
     force = false,
     mode: 'direct' | 'enqueue' | 'worker' = 'direct',
+    retry?: { attempt: number; maxAttempts: number },
   ) {
     const runId = randomUUID();
     const where = { id: analysisId, repositoryId };
@@ -143,7 +145,10 @@ export class SnapshotAnalysisService {
             data: {
               staticAnalysisStatus: 'PENDING',
               staticAnalysisVersion: version,
-              staticAnalysisSummary: { httpJob: true },
+              staticAnalysisSummary: {
+                httpJob: true,
+                progress: { stage: 'queued', percent: 0, attempt: 1 },
+              },
               staticAnalysisStartedAt: null,
               staticAnalysisCompletedAt: null,
               staticAnalysisError: null,
@@ -164,6 +169,11 @@ export class SnapshotAnalysisService {
               runId,
               cacheKey,
               httpJob: mode === 'worker',
+              progress: {
+                stage: 'manifest',
+                percent: 5,
+                attempt: retry?.attempt ?? 1,
+              },
             },
             lastAccessedAt: now,
           },
@@ -190,6 +200,21 @@ export class SnapshotAnalysisService {
       ...where,
       staticAnalysisStatus: 'RUNNING' as const,
       staticAnalysisSummary: { path: ['runId'], equals: runId },
+    };
+    const report = async (stage: string, percent: number) => {
+      if (mode !== 'worker') return;
+      const saved = await this.db.repositoryAnalysis.updateMany({
+        where: owned,
+        data: {
+          staticAnalysisSummary: {
+            runId,
+            cacheKey: claim.cacheKey,
+            httpJob: true,
+            progress: { stage, percent, attempt: retry?.attempt ?? 1 },
+          },
+        },
+      });
+      if (!saved.count) throw new ConflictException('Run superseded');
     };
     let stage: Stage = 'manifest';
     try {
@@ -248,6 +273,8 @@ export class SnapshotAnalysisService {
         : { modules: new Map<string, Set<string>>(), warnings: [] };
       warnings.push(...python.warnings);
       stage = 'source';
+      await report('source', 15);
+      let lastPercent = 15;
       const inputs: SourceFileInput[] = [];
       let unsupported = 0,
         excluded = 0,
@@ -290,6 +317,11 @@ export class SnapshotAnalysisService {
           batch,
           limits.FILE_CONCURRENCY,
         );
+        const percent = 15 + Math.floor((45 * cursor) / rows.length);
+        if (percent - lastPercent >= 10) {
+          await report('source', percent);
+          lastPercent = percent;
+        }
         for (const row of batch) {
           const content = contents.get(row.id);
           if (content === undefined) {
@@ -315,6 +347,7 @@ export class SnapshotAnalysisService {
         }
       }
       stage = 'parser';
+      await report('parser', 65);
       const { parsed, skipped } = await this.analyzer.analyzeRepository(
         inputs,
         {
@@ -341,6 +374,7 @@ export class SnapshotAnalysisService {
           ? ('PARTIAL' as const)
           : ('COMPLETED' as const);
       stage = 'database';
+      await report('database', 90);
       const graph = prepareGraph(analysisId, parsed);
       const counts = graph.counts;
       const writes =
@@ -434,13 +468,32 @@ export class SnapshotAnalysisService {
         [analysisId, stage, reason, workerDiagnostic(error)].join(' '),
         'SnapshotAnalysisService',
       );
+      const retrying =
+        mode === 'worker' &&
+        retry &&
+        retry.attempt < retry.maxAttempts &&
+        transient(error);
       await this.db.repositoryAnalysis.updateMany({
         where: owned,
-        data: {
-          staticAnalysisStatus: 'FAILED',
-          staticAnalysisCompletedAt: new Date(),
-          staticAnalysisError: reason,
-        },
+        data: retrying
+          ? {
+              staticAnalysisStatus: 'PENDING',
+              staticAnalysisStartedAt: null,
+              staticAnalysisSummary: {
+                httpJob: true,
+                progress: {
+                  stage: 'retry',
+                  percent: 0,
+                  attempt: retry.attempt + 1,
+                },
+              },
+              staticAnalysisError: reason,
+            }
+          : {
+              staticAnalysisStatus: 'FAILED',
+              staticAnalysisCompletedAt: new Date(),
+              staticAnalysisError: reason,
+            },
       });
       throw error;
     }

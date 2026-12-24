@@ -1,3 +1,4 @@
+import { CacheService } from '../../jobs/cache.service.js';
 // Is file ki responsibility database mein stored analysis results frontend ke liye fetch karna hai.
 
 import {
@@ -28,6 +29,7 @@ export class AnalysisReader {
   constructor(
     private readonly db: PrismaService,
     private readonly graphs: GraphService,
+    private readonly cache: CacheService,
   ) {}
   async status(repositoryId: string, id: string) {
     const row = await this.db.repositoryAnalysis.findFirst({
@@ -50,6 +52,15 @@ export class AnalysisReader {
     return {
       analysisId: id,
       status,
+      queue: this.cache.enabled ? 'bullmq' : 'local',
+      progress: ['COMPLETED', 'PARTIAL'].includes(status)
+        ? { stage: 'done', percent: 100 }
+        : status !== 'FAILED' &&
+            row.staticAnalysisSummary &&
+            typeof row.staticAnalysisSummary === 'object' &&
+            !Array.isArray(row.staticAnalysisSummary)
+          ? (row.staticAnalysisSummary.progress ?? null)
+          : null,
       startedAt: row.staticAnalysisStartedAt,
       completedAt: row.staticAnalysisCompletedAt,
       version: row.staticAnalysisVersion,
@@ -169,6 +180,37 @@ export class AnalysisReader {
     );
   }
   async graph(repo: string, id: string, q: GraphQuery) {
+    if (!this.cache.enabled) return this.renderGraph(repo, id, q);
+    const row = await this.db.repositoryAnalysis.findFirst({
+      where: { repositoryId: repo, id },
+      select: {
+        staticAnalysisStatus: true,
+        staticAnalysisCompletedAt: true,
+        staticAnalysisVersion: true,
+      },
+    });
+    if (!row) throw new NotFoundException('Snapshot not found');
+    if (
+      !row.staticAnalysisCompletedAt ||
+      !['COMPLETED', 'PARTIAL'].includes(row.staticAnalysisStatus)
+    )
+      return this.renderGraph(repo, id, q);
+    return this.cache.graph(
+      [
+        repo,
+        id,
+        row.staticAnalysisCompletedAt,
+        row.staticAnalysisVersion,
+        q.view,
+        q.focus,
+        q.direction,
+        q.depth,
+        q.format,
+      ],
+      () => this.renderGraph(repo, id, q),
+    );
+  }
+  private async renderGraph(repo: string, id: string, q: GraphQuery) {
     try {
       const graph = await this.graphs.getGraph(
         repo,

@@ -1,3 +1,5 @@
+import { CacheService } from '../../jobs/cache.service.js';
+import { bounded, dispatch } from '../../jobs/queue.js';
 import { workerDiagnostic } from '../persistence/failure.js';
 // Import ke baad pending snapshots ko ek-ek karke process karta hai.
 
@@ -24,9 +26,10 @@ export class AnalysisQueue implements OnApplicationBootstrap, OnModuleDestroy {
   constructor(
     private readonly db: PrismaService,
     private readonly engine: SnapshotAnalysisService,
+    private readonly cache: CacheService,
   ) {}
   onApplicationBootstrap() {
-    this.wake();
+    if (!this.cache.enabled) this.wake();
   }
   async onModuleDestroy() {
     this.stopping = true;
@@ -43,7 +46,21 @@ export class AnalysisQueue implements OnApplicationBootstrap, OnModuleDestroy {
       false,
       'enqueue',
     );
-    if (!cached) this.wake();
+    if (!cached) {
+      if (!this.cache.enabled) this.wake();
+      else if (status === 'PENDING') {
+        try {
+          await bounded(
+            dispatch(this.cache.connection(), { repositoryId, analysisId }),
+            2000,
+          );
+        } catch {
+          this.log.warn(
+            'Dispatch deferred to worker recovery for ' + analysisId,
+          );
+        }
+      }
+    }
     return { status, cached };
   }
 

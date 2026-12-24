@@ -1,3 +1,4 @@
+import AnalysisProgress from '../features/jobs/AnalysisProgress'
 import Explain from './Explain'
 import { useTrail } from '../features/graphs/useTrail'
 import { lazy, Suspense, useState } from 'react'
@@ -65,7 +66,7 @@ export default function AnalysisPanel({ repoId, analysisId, evidence }) {
         </p>
       )}
       {data && !ready && !data.expired && data.status !== 'FAILED' && (
-        <p>Waiting for analysis. You can browse files below.</p>
+        <AnalysisProgress data={data} />
       )}
       {data &&
         (data.expired ||
