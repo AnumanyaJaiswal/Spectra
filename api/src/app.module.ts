@@ -12,6 +12,7 @@ import { ScannerModule } from './scanner/scanner.module.js';
 import { AnalysisModule } from './analysis/analysis.module.js';
 import { GraphModule } from './analysis/graph/graph.module.js';
 import { AnalysisHttpModule } from './analysis/http/analysis-http.module.js';
+import { ChatModule } from './chat/chat.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -34,6 +35,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     PersistenceModule,
     GraphModule,
     AnalysisHttpModule,
+    ChatModule,
   ],
   controllers: [AppController, AiController],
   providers: [AppService, AiService],
