@@ -1,3 +1,5 @@
+// Actual AI calls are made here
+
 import { retryDelay, TemporaryFailure } from './fallback.js';
 import {
   BadGatewayException,

@@ -1,11 +1,14 @@
 import { Module } from '@nestjs/common';
+import { AiStateModule } from '../ai/state.module.js';
 import { PrismaModule } from '../prisma/prisma.module.js';
 import { RepositoriesModule } from '../repositories/repositories.module.js';
+import { AnswerService } from './answer.service.js';
+import { ChatController } from './chat.controller.js';
 import { RetrievalService } from './retrieval.service.js';
 
 @Module({
-  imports: [PrismaModule, RepositoriesModule],
-  providers: [RetrievalService],
-  exports: [RetrievalService],
+  imports: [PrismaModule, RepositoriesModule, AiStateModule],
+  controllers: [ChatController],
+  providers: [RetrievalService, AnswerService],
 })
 export class ChatModule {}

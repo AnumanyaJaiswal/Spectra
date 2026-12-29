@@ -27,6 +27,9 @@ class RequestDto {
   @IsIn(['BEGINNER', 'ADVANCED']) level: 'BEGINNER' | 'ADVANCED';
   @IsOptional() @IsUUID() id?: string;
 }
+export const SECRET_PATTERN =
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{20,}|(?:password|api[_-]?key|secret|token)\s*[:=]\s*['"][^'"]{6,}['"]/i;
+
 const kinds = ['FUNCTION', 'METHOD', 'CONSTRUCTOR'] as const;
 const source = (path: string) =>
   /\.(?:[cm]?[jt]sx?|java|py|rs|go|rb|php|kt|swift|cs|cpp|c|h|scala|vue|svelte|dart|tsx)$/i.test(
@@ -58,7 +61,6 @@ export function excerpt(
 }
 @Injectable()
 export class AiService {
-  private cooldowns = new Cooldowns();
   providerStatus() {
     const { providers, expectedEngine } = route();
     const [primary, backup] = providers;
@@ -78,6 +80,7 @@ export class AiService {
   constructor(
     private db: PrismaService,
     private repos: RepositoriesService,
+    private cooldowns: Cooldowns = new Cooldowns(),
   ) {}
   async snapshot(repositoryId: string, id: string) {
     const s = await this.db.repositoryAnalysis.findFirst({
@@ -339,9 +342,7 @@ export class AiService {
     const raw = JSON.stringify(context);
     if (
       Buffer.byteLength(raw) > (compact ? 14000 : 48000) ||
-      /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{20,}|(?:password|api[_-]?key|secret|token)\s*[:=]\s*['"][^'"]{6,}['"]/i.test(
-        raw.replaceAll('\\"', '"'),
-      )
+      SECRET_PATTERN.test(raw.replaceAll('\\"', '"'))
     )
       throw new UnprocessableEntityException(
         'Context too large or possible credentials detected. Select a smaller safe scope.',

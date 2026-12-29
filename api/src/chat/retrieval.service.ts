@@ -249,6 +249,7 @@ export class RetrievalService {
     }
   }
 
+  // poori file dene ke bajay sirf zaroori context, taaki chat ko jawab ke liye useful code mil sake
   private snippets(
     analysisId: string,
     ranked: Ranked[],
