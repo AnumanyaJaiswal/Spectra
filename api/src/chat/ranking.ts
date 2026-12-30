@@ -5,7 +5,8 @@ const STOPWORDS = new Set(
   (
     'a an the is are was were be to of in on at for and or how where what which who why when does do done ' +
     'this that it with from after before get gets code file kya kaise kahan kaha kab kaun hai hain ho hota hoti ' +
-    'hote ka ki ke ko mein me se par tak aur phir yeh ye woh wo karta karti karte hua hui gaya'
+    'hote ka ki ke ko mein me se par tak aur phir yeh ye woh wo karta karti karte hua hui gaya ' +
+    'use used uses project liye kis isme'
   ).split(' '),
 );
 

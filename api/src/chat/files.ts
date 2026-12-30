@@ -49,7 +49,9 @@ export function matchFiles<T extends { path: string }>(
       /^(docker-)?compose[\w.-]*\.ya?ml$/.test(base)
     )
       score = 60;
-    else if (overview && /^readme(\.md)?$/i.test(file.path)) score = 50;
+    else if (overview && /^readme(\.md)?$/.test(base))
+      score = file.path.includes('/') ? 45 : 55;
+    else if (overview && base === 'package.json') score = 40;
     if (score) matches.push({ file, score, reason: `file: ${base}` });
   }
   return matches

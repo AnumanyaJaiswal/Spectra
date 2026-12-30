@@ -5,10 +5,11 @@ import { RepositoriesModule } from '../repositories/repositories.module.js';
 import { AnswerService } from './answer.service.js';
 import { ChatController } from './chat.controller.js';
 import { RetrievalService } from './retrieval.service.js';
+import { SearchService } from './search.service.js';
 
 @Module({
   imports: [PrismaModule, RepositoriesModule, AiStateModule],
   controllers: [ChatController],
-  providers: [RetrievalService, AnswerService],
+  providers: [RetrievalService, SearchService, AnswerService],
 })
 export class ChatModule {}

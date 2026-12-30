@@ -40,6 +40,7 @@ const supportedExtensions = new Set([
   '.h',
   '.hpp',
   '.go',
+  '.sh',
 ]);
 
 const ignoredDirectories = new Set([

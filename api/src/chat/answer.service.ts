@@ -6,7 +6,8 @@ import {
 import { complete, requireKey, route, type Engine } from '../ai/adapters.js';
 import { SECRET_PATTERN } from '../ai/ai.js';
 import { Cooldowns, TemporaryFailure } from '../ai/fallback.js';
-import { RetrievalService, type EvidenceItem } from './retrieval.service.js';
+import { type EvidenceItem } from './retrieval.service.js';
+import { SearchService } from './search.service.js';
 
 const MIN_SCORE = 8; // Path-only matches are too weak to answer from.
 const BUDGET = { gemini: 14000, groq: 5500 };
@@ -110,7 +111,7 @@ export class AnswerService {
   private calls: number[] = [];
 
   constructor(
-    private readonly retrieval: RetrievalService,
+    private readonly retrieval: SearchService,
     private readonly cooldowns: Cooldowns,
   ) {}
 
