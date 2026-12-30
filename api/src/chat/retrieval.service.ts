@@ -23,6 +23,7 @@ export const LIMITS = {
   characters: 16000,
 };
 
+// Ek individual code snippet ka type
 export interface EvidenceItem {
   id: string;
   fileId: string;
@@ -34,6 +35,7 @@ export interface EvidenceItem {
   score: number;
 }
 
+// final retreval result ka type
 export interface Evidence {
   status:
     | 'ok'
