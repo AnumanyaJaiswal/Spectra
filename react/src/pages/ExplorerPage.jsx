@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query'
 import { getOverview, getTree, loadScan } from '../api/repositories'
 import FileExplorer from '../components/FileExplorer'
 import CodeViewer from '../components/CodeViewer'
+import ChatPanel from '../features/chat/ChatPanel'
 
 function RequestError({ query }) {
   return (
@@ -122,6 +123,8 @@ function Snapshot({ repoId, analysisId }) {
         </SourceContext.Provider>
       </div>}
 
+      {overview.isSuccess && <ChatPanel repoId={repoId} analysisId={analysisId} onCitation={openSource} />}
+
       <div className="grid items-start gap-4 md:grid-cols-[minmax(220px,30%)_minmax(0,1fr)]">
         {tree.isPending && <p>Loading file tree…</p>}
         {tree.isError && <RequestError query={tree} />}
@@ -135,7 +138,7 @@ function Snapshot({ repoId, analysisId }) {
 
         <div ref={viewer} tabIndex={-1} className="min-w-0">
           {jump && <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-100 p-3 text-sm">
-            <button className="rounded border bg-white px-3 py-2" onClick={back}>← Back to graph</button>
+            <button className="rounded border bg-white px-3 py-2" onClick={back}>← {jump.kind === 'Citation' ? 'Back to chat' : 'Back to graph'}</button>
             {!jump.error && <strong>{jump.kind} · L{jump.start}{jump.end !== jump.start && '–' + jump.end}</strong>}
           </div>}
           {jump?.error ? <p role="alert">{jump.error}</p> :
