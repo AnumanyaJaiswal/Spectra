@@ -1,5 +1,5 @@
 export const MAX_QUESTION = 500
-export const MAX_TURNS = 10
+export const MAX_TURNS = 5
 
 const notices = {
   analysis_pending: 'Static analysis is still running. Ask again when it completes.',

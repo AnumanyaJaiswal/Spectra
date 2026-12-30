@@ -31,6 +31,7 @@ export default function ExplorerPage({ repoId, analysisId }) {
 function Snapshot({ repoId, analysisId }) {
   const viewer = useRef(null)
   const analysis = useRef(null)
+  const chat = useRef(null)
   const origin = useRef(null)
   const [jump, setJump] = useState(null)
   const [selectedFile, setSelectedFile] = useState(null)
@@ -79,9 +80,11 @@ function Snapshot({ repoId, analysisId }) {
     })
   }
   function back() {
-    const target = origin.current?.isConnected ? origin.current : analysis.current
+    const target = jump?.kind === 'Citation'
+      ? chat.current
+      : origin.current?.isConnected ? origin.current : analysis.current
     target?.focus({ preventScroll: true })
-    target?.scrollIntoView({ block: 'center' })
+    target?.scrollIntoView({ block: jump?.kind === 'Citation' ? 'start' : 'center' })
   }
   function openFile(file, line = 1, kind = 'File', button) {
     openSource({ repositoryId: repoId, analysisId, fileId: file.id, path: file.path,
@@ -123,18 +126,18 @@ function Snapshot({ repoId, analysisId }) {
         </SourceContext.Provider>
       </div>}
 
-      {overview.isSuccess && <ChatPanel repoId={repoId} analysisId={analysisId} onCitation={openSource} />}
-
       <div className="grid items-start gap-4 md:grid-cols-[minmax(220px,30%)_minmax(0,1fr)]">
-        {tree.isPending && <p>Loading file tree…</p>}
-        {tree.isError && <RequestError query={tree} />}
-        {tree.isSuccess && (
-          <FileExplorer
-            entries={entries}
-            selectedId={selectedFile?.id}
-            onSelect={file => { setJump(null); setSelectedFile(file) }}
-          />
-        )}
+        <div className="min-w-0 space-y-4">
+          {tree.isPending && <p>Loading file tree…</p>}
+          {tree.isError && <RequestError query={tree} />}
+          {tree.isSuccess && (
+            <FileExplorer
+              entries={entries}
+              selectedId={selectedFile?.id}
+              onSelect={file => { setJump(null); setSelectedFile(file) }}
+            />
+          )}
+        </div>
 
         <div ref={viewer} tabIndex={-1} className="min-w-0">
           {jump && <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-100 p-3 text-sm">
@@ -145,6 +148,11 @@ function Snapshot({ repoId, analysisId }) {
             <CodeViewer {...{ repoId, analysisId, commitSha, jump }} file={selectedFile} />}
         </div>
       </div>
+      {overview.isSuccess && (
+        <div ref={chat} tabIndex={-1}>
+          <ChatPanel repoId={repoId} analysisId={analysisId} onCitation={openSource} />
+        </div>
+      )}
     </main>
   )
 }

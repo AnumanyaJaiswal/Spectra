@@ -21,6 +21,7 @@ test('citation from another snapshot is rejected', () => {
 test('turns are bounded and unknown status has a message', () => {
   let turns = []
   for (let i = 0; i < MAX_TURNS + 3; i++) turns = addTurn(turns, i)
+  assert.equal(MAX_TURNS, 5)
   assert.equal(turns.length, MAX_TURNS)
   assert.equal(turns[0], 3)
   assert.ok(notice('something_new'))
