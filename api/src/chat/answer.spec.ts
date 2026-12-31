@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, vi } from 'vitest';
 import { Cooldowns } from '../ai/fallback.js';
 import { AnswerService } from './answer.service.js';
+import { ConversationMemory } from './memory.js';
 
 const item = {
   id: 'real-id',
@@ -41,7 +42,11 @@ function setup(status = 'ok', items = [item]) {
     partialAnalysis: false,
     items,
   });
-  const service = new AnswerService({ retrieve } as never, new Cooldowns());
+  const service = new AnswerService(
+    { retrieve } as never,
+    new Cooldowns(),
+    new ConversationMemory(),
+  );
   return () => service.answer('r', 'a', 'what is a?');
 }
 
@@ -104,6 +109,41 @@ describe('grounded answer', () => {
     fetch.mockResolvedValueOnce(gemini(good));
     expect(await ask()).toMatchObject({ provider: 'gemini' });
     expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('sends earlier turns on a follow-up and forgets unknown ids', async () => {
+    fetch.mockImplementation(async () => gemini(good));
+    const retrieve = vi.fn().mockResolvedValue({
+      status: 'ok',
+      commitSha: 'c1',
+      partialAnalysis: false,
+      items: [item],
+    });
+    const service = new AnswerService(
+      { retrieve } as never,
+      new Cooldowns(),
+      new ConversationMemory(),
+    );
+    const first = await service.answer('r', 'a', 'what is importRepository?');
+    const second = await service.answer(
+      'r',
+      'a',
+      'uske baad?',
+      first.conversationId,
+    );
+    expect(second).toMatchObject({
+      memory: 'continued',
+      conversationId: first.conversationId,
+    });
+    expect(retrieve.mock.calls[1][2]).toContain('importRepository');
+    expect(fetch.mock.calls[1][1].body).toContain('importRepository');
+    const lost = await service.answer(
+      'r',
+      'a',
+      'x y z w',
+      '00000000-0000-4000-8000-000000000000',
+    );
+    expect(lost.memory).toBe('expired');
   });
 
   it('falls back on timeout', async () => {

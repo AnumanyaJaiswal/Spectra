@@ -11,6 +11,8 @@ export default function ChatPanel({ repoId, analysisId, onCitation }) {
   const [failed, setFailed] = useState(null)
   const request = useRef(null)
   const nextId = useRef(0)
+  // Server memory key. It lives only in this component.
+  const conversation = useRef(null)
 
   // Leaving the snapshot cancels the request, so a late answer is never shown.
   useEffect(() => () => request.current?.abort(), [])
@@ -26,10 +28,12 @@ export default function ChatPanel({ repoId, analysisId, onCitation }) {
     try {
       const result = await apiRequest(
         `/repositories/${encodeURIComponent(repoId)}/analyses/${encodeURIComponent(analysisId)}/chat`,
-        { method: 'POST', body: { question: value }, signal: controller.signal },
+        { method: 'POST', body: { question: value, ...(conversation.current && { conversationId: conversation.current }) }, signal: controller.signal },
       )
       if (controller.signal.aborted) return
       if (result.analysisId !== analysisId) throw new Error('Answer belongs to another snapshot.')
+      if (result.conversationId) conversation.current = result.conversationId
+      else if (result.memory === 'expired') conversation.current = null
       setTurns((old) => addTurn(old, { id: ++nextId.current, question: value, result }))
     } catch (error) {
       if (!controller.signal.aborted) setFailed({ question: value, message: error.message })
@@ -58,13 +62,13 @@ export default function ChatPanel({ repoId, analysisId, onCitation }) {
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="mr-auto text-lg font-bold">Ask this repository</h2>
         {turns.length > 0 && (
-          <button type="button" className={button} onClick={() => setTurns([])}>Clear chat</button>
+          <button type="button" className={button} onClick={() => { conversation.current = null; setTurns([]) }}>Clear chat</button>
         )}
       </div>
 
       {!turns.length && !pending && !failed && (
         <p className="text-slate-600">
-          Ask about a file, function or route. Each question is answered on its own for now.
+          Ask about a file, function or route. Follow-up questions work for 30 minutes.
         </p>
       )}
 
@@ -101,6 +105,9 @@ export default function ChatPanel({ repoId, analysisId, onCitation }) {
                   </div>
                 </div>
               ))
+            )}
+            {result.memory === 'expired' && (
+              <p className="text-amber-700">Earlier context expired, so this was answered on its own.</p>
             )}
             {result.partialAnalysis && (
               <p className="text-amber-700">Analysis is partial, so this may be incomplete.</p>

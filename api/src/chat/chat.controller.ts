@@ -7,7 +7,13 @@ import {
   Post,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
-import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+} from 'class-validator';
 import { AnswerService } from './answer.service.js';
 
 export class ChatQuestionDto {
@@ -16,6 +22,10 @@ export class ChatQuestionDto {
   @IsNotEmpty()
   @MaxLength(500)
   question!: string;
+
+  @IsOptional()
+  @IsUUID()
+  conversationId?: string;
 }
 
 @Controller('repositories/:repo/analyses/:analysis/chat')
@@ -29,6 +39,11 @@ export class ChatController {
     @Param('analysis', ParseUUIDPipe) analysis: string,
     @Body() dto: ChatQuestionDto,
   ) {
-    return this.answers.answer(repo, analysis, dto.question);
+    return this.answers.answer(
+      repo,
+      analysis,
+      dto.question,
+      dto.conversationId,
+    );
   }
 }
