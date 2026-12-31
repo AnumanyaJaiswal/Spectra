@@ -1,0 +1,14 @@
+[
+  { "q": "Where is a repository import queued?", "files": ["api/src/repositories/repositories.controller.ts", "api/src/analysis/http/analysis-queue.ts"] },
+  { "q": "importRepository kya karta hai?", "files": ["api/src/repositories/repositories.service.ts"], "contains": "importRepository" },
+  { "q": "where are secrets hidden from the AI?", "files": ["api/src/ai/ai.ts", "api/src/chat/answer.service.ts"], "contains": "SECRET_PATTERN" },
+  { "q": "how is GitHub rate limiting handled?", "files": ["api/src/github/github.service.ts"] },
+  { "q": "AI provider fail ho jaye to kya hota hai?", "files": ["api/src/ai/fallback.ts", "api/src/ai/ai.ts", "api/src/chat/answer.service.ts"] },
+  { "q": "chat memory kab flush hoti hai?", "files": ["api/src/chat/memory.ts"], "contains": "flush" },
+  { "q": "purana data delete kaise hota hai?", "files": ["api/src/repositories/storage.ts"] },
+  { "q": ".oxlintrc file ka kya kaam hai", "files": ["api/.oxlintrc.json", "react/.oxlintrc.json"] },
+  { "q": "Kya isme docker implement hua hai", "files": ["api/compose.yaml", "api/compose.phase8.yml"] },
+  { "q": "What is this repo about", "files": ["README.md"] },
+  { "q": "Which file should I read first?", "files": ["README.md", "api/src/main.ts", "api/src/app.module.ts"] },
+  { "q": "zebra payroll salary", "files": [] }
+]

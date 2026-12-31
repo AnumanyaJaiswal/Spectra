@@ -35,6 +35,16 @@ describe('file matching', () => {
     ).toHaveLength(1);
   });
 
+  it('suggests entry points for a reading-order question', () => {
+    for (const q of [
+      'Which file should I read first?',
+      'kaunsi file pehle padhu?',
+      'where do I start?',
+    ])
+      expect(found(q)).toEqual(expect.arrayContaining(['README.md']));
+    expect(found('how is a file read from GitHub?')).toEqual([]);
+  });
+
   it('keeps shell scripts on import', () => {
     expect(
       getSkipReason({

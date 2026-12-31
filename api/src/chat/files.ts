@@ -15,6 +15,17 @@ const OVERVIEW =
 
 export const FILE_LINES = 60;
 
+// "Which file should I read first?" names no file, so give the usual starting points.
+const READING_ORDER =
+  /\b(read|start|padhu|padhun|padhe|padhna|shuru)\b.{0,40}\b(first|pehle|se|file)\b|\b(which|kaunsi|konsi)\b.{0,30}\bfile\b.{0,30}\b(first|pehle)\b|\bwhere\b.{0,20}\bstart\b/i;
+const ENTRY_POINTS = [
+  /^readme(\.md)?$/,
+  /^package\.json$/,
+  /^(main|server)\.(ts|js|py|go)$/,
+  /^app\.module\.ts$/,
+  /^(app|main)\.(jsx|tsx)$/,
+];
+
 export function matchFiles<T extends { path: string }>(
   question: string,
   files: T[],
@@ -28,6 +39,7 @@ export function matchFiles<T extends { path: string }>(
     ).map((w) => w.replace(/^\.|\.+$/g, '')),
   );
   const overview = OVERVIEW.test(question);
+  const readingOrder = READING_ORDER.test(question);
   const matches: { file: T; score: number; reason: string }[] = [];
   for (const file of files) {
     const base = file.path.split('/').at(-1)!.toLowerCase();
@@ -52,11 +64,27 @@ export function matchFiles<T extends { path: string }>(
     else if (overview && /^readme(\.md)?$/.test(base))
       score = file.path.includes('/') ? 45 : 55;
     else if (overview && base === 'package.json') score = 40;
+    const entry = readingOrder
+      ? ENTRY_POINTS.findIndex((pattern) => pattern.test(base))
+      : -1;
+    // Shallower files are more likely to be the real entry points.
+    if (entry >= 0)
+      score = Math.max(score, 58 - entry * 2 - file.path.split('/').length);
     if (score) matches.push({ file, score, reason: `file: ${base}` });
   }
-  return matches
-    .sort((a, b) => b.score - a.score || a.file.path.localeCompare(b.file.path))
-    .slice(0, 3);
+  matches.sort(
+    (a, b) => b.score - a.score || a.file.path.localeCompare(b.file.path),
+  );
+  if (!readingOrder) return matches.slice(0, 3);
+  // One file of each kind, so several READMEs cannot crowd out the code.
+  const seen = new Set<number>();
+  return matches.filter(({ file }) => {
+    const base = file.path.split('/').at(-1)!.toLowerCase();
+    const kind = ENTRY_POINTS.findIndex((pattern) => pattern.test(base));
+    if (seen.has(kind)) return false;
+    seen.add(kind);
+    return true;
+  });
 }
 
 export function chunkText(text: string, size = 50, overlap = 8) {
