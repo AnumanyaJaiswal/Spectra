@@ -31,10 +31,4 @@ export const SUPPORTED_EXTENSIONS = {
   GO: ['.go'],
 
   RUST: ['.rs'],
-
-  PHP: ['.php'],
-
-  CSHARP: ['.cs'],
-
-  RUBY: ['.rb'],
 } as const;
